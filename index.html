@@ -306,6 +306,8 @@ table.fin th,table.fin td{padding:4px 5px;} table.fin td.n{font-size:13px;}
 .pmap{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;max-width:440px;}
 .pcell{min-height:64px;border:2px solid transparent;border-radius:6px;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;font:inherit;font-size:14px;padding:2px;text-shadow:0 1px 2px rgba(0,0,0,.6);}
 .pcell.open{border-color:#E3C98A;cursor:pointer;box-shadow:inset 0 0 0 1px #1B2A41;} .pcell:disabled{opacity:.6;} .pcell.own{opacity:.9;}
+.dept{margin-bottom:18px;} .dhead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;} .dhead h3{margin:0;}
+.dstats{display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0;} .dauto{align-items:center;margin:0;}
 </style><style>
 #gt-draft-preview{position:fixed;left:6px;top:6px;box-sizing:border-box;height:20px;padding:0 8px;margin:0;border:1px solid #C6A15B;border-radius:999px;background:rgba(17,28,46,.88);color:#F4EFE6;font:600 11px/18px "Source Sans 3",sans-serif;white-space:nowrap;pointer-events:none;user-select:none;-webkit-user-select:none;z-index:1000;}
 </style></head><body><div id="app">
@@ -451,7 +453,7 @@ const ICONS={"liberty": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3d
    before they take effect. Blocked actions change nothing and explain why.
    ============================================================================ */
 
-const SAVE_VERSION = 5; // 5 = v3.2
+const SAVE_VERSION = 6; // 6 = v3.3
 const GRID = 80, CORE = 40, PARCEL = 20;
 const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 const BASE_HH = 62000;
@@ -839,9 +841,10 @@ function blankState(sc){
     households: 0, happiness: 62, clean: 85, rating: 500,
     staff: { police:2, crew:1, inspector:1, sanitation:2, grounds:0 }, rec:blankRec(),
     fees: {}, research: { budget:6000, points:0, focus:"all" },
-    unlocked: {}, ledger: [], capex: 0, awards: [], lastAmenity: null, migAcc: 0, transit:blankTransit(), edu:50, carWear:20, grantTrust:0, land:blankLand(), ferry:blankFerry(),
+    unlocked: {}, ledger: [], capex: 0, awards: [], lastAmenity: null, migAcc: 0, transit:blankTransit(), edu:50, carWear:20, grantTrust:0, land:blankLand(), ferry:blankFerry(), svc:blankSvc(),
   };
   for (const f in FEES) st.fees[f] = FEES[f].def;
+  for (const k in NEW_STAFF) st.staff[k]=0;
   POWERS.forEach(p=>{ st.powers[p.id] = !p.amendable; });
   return st;
 }
@@ -1047,7 +1050,7 @@ function recompute(initial){
   const households = S.households;
   const population = Math.round(households*2.45);
   const laborForce = households*1.25;
-  const staffN = (S.staff.grounds||0)+S.staff.police+S.staff.crew+S.staff.inspector+S.staff.sanitation;
+  let staffN = 0; for (const k in STAFF) staffN += S.staff[k]||0;
   jobs += civicCount.hall*20 + civicCount.police*18*S.funding.police + civicCount.fire*14*S.funding.fire + SCHOOL_IDS.reduce((a,k)=>a+civicCount[k]*CIVIC[k].jobs,0)*S.funding.schools + civicCount.busstation*12 + civicCount.court*12 + civicCount.water*8 + staffN;
   const employment = laborForce>0 ? clamp(jobs/laborForce, 0, 1.3) : 1;
   const unemployment = clamp(1 - Math.min(1, employment), 0, 1);
@@ -1055,25 +1058,29 @@ function recompute(initial){
   const roadCondition = roads ? roadCondSum/roads : 100;
   const bldgCondition = condN ? condSum/condN : 100;
   const waterCap = civicCount.water * 3200 * (0.5+0.5*S.funding.water);
-  const waterCoverage = population>0 ? clamp(waterCap/population, 0.35, 1) : 1;
+  let waterCoverage = population>0 ? clamp(waterCap/population, 0.35, 1) : 1;
   const powerCap = 6000 + powerSup;
   powerNeed += population*0.8;
-  const powerCov = clamp(powerCap/Math.max(1,powerNeed), 0.3, 1);
+  let powerCov = clamp(powerCap/Math.max(1,powerNeed), 0.3, 1);
   P.farShare = P.homes.length ? clamp(far/P.homes.length,0,1) : 0;
+  scanSites(population);
   const tr = computeTown(P,households,capacity,population);
   const wd = computeWorld(P,households);
   jobs += wd.ports*80 + wd.marinas*10;
   amenH += Math.min(6,wd.marinas*4) + Math.min(3,wd.docks); amenT += Math.min(8,wd.marinas*5);
   computeParks(population);
+  const sv = computeServices(P,{pop:population,developed,fireCov:population>0?civicCount.fire*3800/population:1});
+  fx.e += sv.health; amenT += sv.tour;
+  if (sv.outage){ waterCoverage=Math.max(0.3,waterCoverage-sv.outage); powerCov=Math.max(0.3,powerCov-sv.outage); }
   const E=tr.schools.elementary;
   const schoolCap = E.cap;
   const children = population*0.11;
   // Elementary seats carry the base quality; homes outside any radius count for half. Middle and high schools add to it.
   const reach = E.kids>0 ? E.served/E.kids : 1;
   const seatRatio = children>0 ? Math.min(schoolCap/children, 1.1) : 1;
-  const schoolQuality = clamp(Math.min(seatRatio, reach>=0.99 ? seatRatio : 0.5*Math.min(seatRatio,1)+0.5*reach) + 0.1*tr.schools.middle.cov + 0.15*tr.schools.high.cov, 0.2, 1.1) * 100 * clamp(S.funding.schools,0.5,1.2);
+  const schoolQuality = sv.schoolQ + clamp(Math.min(seatRatio, reach>=0.99 ? seatRatio : 0.5*Math.min(seatRatio,1)+0.5*reach) + 0.1*tr.schools.middle.cov + 0.15*tr.schools.high.cov, 0.2, 1.1) * 100 * clamp(S.funding.schools,0.5,1.2);
   const policeCoverage = population>0 ? clamp(civicCount.police*3600/population, 0, 1.2) : 1;
-  const fireCoverage = population>0 ? clamp(civicCount.fire*3800/population, 0, 1.2) : 1;
+  const fireCoverage = population>0 ? clamp(civicCount.fire*3800/population + 0.3*sv.fire, 0, 1.2) : 1;
   const commutePenalty = clamp(P.farShare*(1-tr.share) + 0.25*tr.congestion, 0, 1);
   const lic = S.policies.licenses;
   const econFreedom = clamp(100 - 0.75*S.regulation - 6*lic - (S.policies.rentControl?25:0) - Math.max(0,S.fees.permits-400)/50, 0, 100);
@@ -1092,8 +1099,8 @@ function recompute(initial){
   const jobFactor = Math.pow(clamp(employment, 0.4, 1.2), 0.35);
   // Car costs come out of household income. 1.0 is centered on the starting town; education adds up to 10%.
   const carAdj = (575 - tr.carCost)*12*0.3;
-  const targetHH = BASE_HH * prod * jobFactor * wageFactor * (S.events.factory ? 1.04 : 1) * (1 + (Math.max(-15,(S.edu===undefined?50:S.edu)-50))*0.002) + carAdj;
-  const targetBiz = 90000 * clamp(prod*1.05, 0.3, 1.4) * (0.7 + 0.3*econFreedom/100) * (S.events.factory ? 1.08 : 1) * (1+wd.tradeBoost);
+  const targetHH = BASE_HH * prod * jobFactor * wageFactor * (S.events.factory ? 1.04 : 1) * (1 + (Math.max(-15,(S.edu===undefined?50:S.edu)-50))*0.002) + carAdj + sv.insSave;
+  const targetBiz = 90000 * clamp(prod*1.05, 0.3, 1.4) * (0.7 + 0.3*econFreedom/100) * (S.events.factory ? 1.08 : 1) * (1+wd.tradeBoost+sv.port);
   const landFactor = (0.6 + 0.8*m.prosperity/100) * (1 - 0.3*crime/100);
   const assessed = value * landFactor;
   const tourScore = fx.t + amenT;
@@ -1114,11 +1121,12 @@ function recompute(initial){
   computeBudget();
   computeMetricTargets();
   computeHappiness();
+  rateDepts();
 }
 
 // ---------------------------------------------------------------- budget
 const REV_ROWS = [["income","Income tax"],["property","Property tax"],["sales","Sales tax"],["waterFee","Water fees"],["trashFee","Trash fees"],["tolls","Road tolls"],["fares","Bus fares"],["portFee","Port fees"],["recFee","Recreation fees"],["tickets","Venue tickets"],["hotel","Hotel tax"],["leases","Land leases"],["fees","Permit and license fees"],["shared","State shared revenue"]];
-const EXP_ROWS = [["police","Police"],["courts","Courts"],["roads","Roads"],["highways","Highways"],["transit","Public transit"],["waterfront","Docks and port"],["fire","Fire"],["schools","Schools"],["water","Water"],["sanitation","Sanitation"],["parks","Parks and venues"],["parksdept","Parks Department"],["staff","Hired staff"],["research","Research"],["sites","Business site services"],["admin","Administration"],["support","Income support"],["broadband","Broadband utility"],["surveillance","Surveillance network"],["debt","Debt service"]];
+const EXP_ROWS = [["police","Police"],["courts","Courts"],["roads","Roads"],["highways","Highways"],["transit","Public transit"],["waterfront","Docks and port"],["fire","Fire"],["schools","Schools"],["water","Water"],["sanitation","Sanitation"],["parks","Parks and venues"],["parksdept","Parks Department"],["staff","Hired staff (earlier)"],["d_safety","Public Safety staff"],["d_works","Public Works staff"],["d_parks","Parks and Recreation staff"],["d_edu","Education staff"],["d_transit","Transit staff"],["d_inspect","Inspections staff"],["research","Research"],["sites","Business site services"],["admin","Administration"],["support","Income support"],["broadband","Broadband utility"],["surveillance","Surveillance network"],["debt","Debt service"]];
 
 function computeBudget(){
   const st = S.stats, cc = st.civicCount, f = S.funding, pop = st.population, F = S.fees;
@@ -1136,7 +1144,7 @@ function computeBudget(){
     sanitation: pop*2.0,
     parks: st.amenUpkeep*f.parks,
     parksdept: cc.parksdept*CIVIC.parksdept.upkeep + staffCost("grounds") + st.grounds.recCost,
-    staff: staffCost("police")+staffCost("crew")+staffCost("inspector")+staffCost("sanitation"),
+    staff: 0,
     research: S.research.budget,
     sites: st.bizUpkeep,
     admin: 6000*f.admin + pop*3 + Math.max(0,pop-2000)*12,
@@ -1173,6 +1181,7 @@ function computeBudget(){
   }
   const rate = (3.0 + rating.spread)/100;
   exp.debt = S.debt * rate / 12;
+  deptCosts(exp);
   exp.total = 0; for (const [k] of EXP_ROWS) exp.total += exp[k];
   st.rev = rev; st.exp = exp; st.balance = rev.total - exp.total;
   st.rating = rating.name; st.bondRate = rate; st.debtRatio = ratio;
@@ -1195,17 +1204,18 @@ function computeMetricTargets(){
   const st = S.stats, p = S.policies, ex = feeExcess();
   let liberty = 100 - 110*S.taxes.income - 70*S.taxes.sales - 60*S.taxes.property*10
     - 0.45*S.regulation - 5*p.licenses - (p.rentControl?18:0) - (p.surveillance?14:0) + 3 - ex*3 - (S.fees.tolls?1:0);
+  const sv=st.svc.fx; liberty -= sv.codeOver;
   liberty = clamp(liberty, 0, 100);
   const incRatio = S.econ.hhIncome / BASE_HH;
   let prosperity = 56 + (incRatio - 1)*80 + (Math.min(1.1,st.employment) - 0.92)*40 + (st.econFreedom-60)*0.15 + Math.min(6, st.bizTypes*0.2);
   prosperity = clamp(prosperity, 0, 100);
   let order = 100 - 0.9*st.crime - 10*(1-Math.min(1,st.fireCoverage)) - 8*(1-st.roadCondition/100) - (S.events.storm?6:0) - (100-S.clean)*0.08;
-  order = clamp(order, 0, 100);
+  order = clamp(order+sv.order, 0, 100);
   const deficitShare = st.rev.total>0 ? clamp(-st.balance/st.rev.total, 0, 1) : 0;
   const debtStress = clamp(st.debtRatio - 0.5, 0, 1);
   let trust = 58 + 0.25*(order-50) + 0.22*(prosperity-50) + 0.15*(liberty-50) - 14*deficitShare - 12*debtStress - (S.takings||0)*3 - ex*6 + (S.grantTrust||0);
   if (st.balance >= 0) trust += 3;
-  trust = clamp(trust, 0, 100);
+  trust = clamp(trust-sv.codeOver*0.75, 0, 100);
   let flight = 120*Math.max(0, S.taxes.income-0.03) + 60*Math.max(0, S.taxes.sales-0.02) + 400*Math.max(0, S.taxes.property-0.012)
     + 0.35*S.regulation - 2 + 0.30*st.crime + 0.30*Math.max(0, 50-liberty) + 5*p.licenses + (p.rentControl?10:0) - 4 + ex*3;
   flight = clamp(flight, 0, 100);
@@ -1251,6 +1261,8 @@ function computeHappiness(){
   if (st.grounds.recHappy>0) rows.push(["rec","Recreation programs", st.grounds.recHappy, "My kids love the recreation programs"]);
   if (st.world.noise>0) rows.push(["noise","Highway noise", -Math.min(4,st.world.noise*12), "The highway noise keeps me up"]);
   if (st.traffic.routes||st.world.ferries) rows.push(["transit","Public transit", Math.min(4, st.traffic.share*25), "The bus makes getting around easy"]);
+  if (st.svc.fx.happy>0) rows.push(["svc","City services", st.svc.fx.happy, "City services here are excellent"]);
+  if (st.svc.fx.snow>0) rows.push(["snow","Snow on the roads", -2*st.svc.fx.snow, "Nobody has plowed my street"]);
   if (S.policies.welfare) rows.push(["aid","Income support", 2, "The support program helps"]);
   let sum=HAPPY_BASE; for (const r of rows) sum+=r[2];
   st.happyRows = rows; st.happyTarget = clamp(sum, 0, 100);
@@ -1273,6 +1285,7 @@ function tick(){
   maintainTown();
   tickTown();
   tickParks();
+  tickServices();
   doResearch();
   feeCourt();
   recompute(false);
@@ -1401,7 +1414,7 @@ function maintainTown(){
     c.dmg = clamp((c.dmg||0) + 1.05*(0.6+hash2(i,3)*0.8) - care - 0.6*insp, 0, 90);
   }
   const need = Math.max(1, st.population/700 + st.tourists/1500);
-  const target = clamp(35 + 50*(S.staff.sanitation/need), 10, 98);
+  const target = clamp(35 + 50*(S.staff.sanitation/need) + (st.svc?st.svc.fx.clean:0), 10, 98);
   S.clean = lerp(S.clean, target, 0.15);
 }
 
@@ -1484,6 +1497,8 @@ function feeCourt(){
 function setStaff(k, n){
   if (!STAFF[k]) return {ok:false};
   if (k==="grounds" && n>0 && !countCivic("parksdept")) return blocked("Parks Department needed","Build a Parks Department to hire Park Workers.");
+  const gate=staffGate(k,n); if(gate) return gate;
+  if (svc().auto[STAFF[k].dept]) delete svc().auto[STAFF[k].dept];
   S.staff[k]=clamp(Math.round(n),0,30);
   recompute(false); syncWalkers(); renderTop(); autosave();
   return {ok:true};
@@ -1558,7 +1573,7 @@ const AUTO_SHOPS={
 };
 const CONTRACTORS={b_plumber:1,b_electrician:1,b_hvac_contractor:1,b_hardware_store:1};
 const SCHOOL_IDS=["elementary","middle","high"];
-const STOP_COST=3000, STOP_UPKEEP=150, ROUTE_UPKEEP=2500, ROUTE_CAP=500, STOP_REACH=6, MAX_ROUTES=8, ROUTE_STOPS=6;
+const STOP_COST=3000, STOP_UPKEEP=150, ROUTE_UPKEEP=500, ROUTE_CAP=500, STOP_REACH=6, MAX_ROUTES=8, ROUTE_STOPS=6;
 const ROUTE_COLS=["#2F6FA8","#2F7D5B","#A8452F","#7A4E8E","#C07A1E","#2A8A8F","#5A6B2F","#9A3F6A"];
 const REPAIR_AT=55; // dmg above this shows the ! marker
 const dist=(a,b)=>Math.abs(a%GRID-b%GRID)+Math.abs(((a/GRID)|0)-((b/GRID)|0));
@@ -1618,7 +1633,7 @@ function computeTown(P,households,capacity,population){
     if(c.ref!==undefined||c.lvl<=0) continue;
     const x=i%GRID,y=(i/GRID)|0;
     if(c.civic){ const d=CIVIC[c.civic];
-      if(d.school) T.schools.push({i,acc:accessRoad(x,y,d.size),id:c.civic,d,cap:d.cap*(0.5+0.5*S.funding.schools),used:0,homes:[]});
+      if(d.school) T.schools.push({i,acc:accessRoad(x,y,d.size),id:c.civic,d,cap:d.cap*(0.5+0.5*S.funding.schools)*(SITES.teachMul||1),used:0,homes:[]});
       else if(c.civic==="busstation"){ const acc=accessRoad(x,y,1); if(acc>=0) T.stations.push({i,acc}); }
       continue; }
     if(c.k===K.BIZ){
@@ -1638,6 +1653,7 @@ function computeTown(P,households,capacity,population){
     for(const q of roadPath(cur,st.acc)) path.push(q);
     T.routes.push({id:r.id,n:T.routes.length+1,col:ROUTE_COLS[(r.id-1)%ROUTE_COLS.length],station:st.i,stops:served,nodes:[st.acc].concat(served),path,halts,want:0,riders:0});
   }
+  crewRoutes("driver",T.routes.length); T.routes.forEach((r,j)=>r.freq=routeFreq("driver",j,T.routes.length));
   // schools
   const lv={}; for(const id of SCHOOL_IDS) lv[id]={kids:0,served:0,cap:0,count:0};
   for(const s of T.schools){ lv[s.id].cap+=s.cap; lv[s.id].count++; }
@@ -1650,7 +1666,7 @@ function computeTown(P,households,capacity,population){
       if(best){ const take=Math.min(kids,best.cap-best.used); best.used+=take; best.homes.push(h.i); lv[id].served+=take; info.edu[id]=best.i; }
     }
     let bd=1e9;
-    for(const r of T.routes) for(const n of r.nodes){ const d=dist(n,h.i); if(d<=STOP_REACH&&d<bd){bd=d;info.route=r;info.stop=n;} }
+    for(const r of T.routes) if(r.freq) for(const n of r.nodes){ const d=dist(n,h.i); if(d<=STOP_REACH&&d<bd){bd=d;info.route=r;info.stop=n;} }
     if(info.route) info.route.want+=h.hh*1.25;
   }
   for(const id of SCHOOL_IDS){ const L=lv[id]; L.cov=L.kids>0?clamp(L.served/L.kids,0,1):(L.count?1:0); }
@@ -1661,7 +1677,7 @@ function computeTown(P,households,capacity,population){
   const fare=S.fees.fare===undefined?1.5:S.fees.fare;
   const pull=clamp(0.30+0.25*clamp(rawLoad-0.4,0,1)-fare*0.05,0.05,0.6);
   let riders=0;
-  for(const r of T.routes){ const w=r.want*pull; r.riders=Math.min(ROUTE_CAP,w); r.keep=w>0?r.riders/r.want:0; riders+=r.riders; }
+  for(const r of T.routes){ const w=r.want*pull*r.freq; r.riders=Math.min(ROUTE_CAP*r.freq,w); r.keep=w>0?r.riders/r.want:0; riders+=r.riders; }
   const labor=households*1.25, share=labor>0?riders/labor:0;
   const cars=carsAll*(1-0.6*share);
   const load=cars/roadCap;
@@ -1811,7 +1827,7 @@ function drawTending(w){
 
 
 // ---------------------------------------------------------------- v3.2: land, highways, waterfront, towers
-const HW_COST=15000, HW_UPKEEP=300, RAMP_COST=25000, RAMP_UPKEEP=400, FERRY_UPKEEP=3000, FERRY_CAP=300, PORT_REACH=30;
+const HW_COST=15000, HW_UPKEEP=300, RAMP_COST=25000, RAMP_UPKEEP=400, FERRY_UPKEEP=600, FERRY_CAP=300, PORT_REACH=30;
 const PN=GRID/PARCEL;
 const TERRAIN={meadow:"Meadow",forest:"Forest",hills:"Hills",lake:"Lake",coast:"Coastline"};
 // Layout of the 4 x 4 parcels. The core town fills the top-left 2 x 2.
@@ -1947,11 +1963,11 @@ function computeWorld(P,households){
     while(left.length>1&&S.ferry.routes.length<6){ const a=left.shift(); let bi=-1,bd=-1; left.forEach((b,k)=>{ const d=dist(a.w,b.w); if(d>bd&&d>=4&&waterPath(a.w,b.w)){bd=d;bi=k;} }); if(bi>=0) S.ferry.routes.push({id:S.ferry.routes.length+1,a:a.i,b:left.splice(bi,1)[0].i}); }
     S.ferry.next=S.ferry.routes.length+1; }
   else S.ferry.routes=S.ferry.routes.filter(r=>W.piers.some(p=>p.i===r.a)&&W.piers.some(p=>p.i===r.b));
-  let riders=0; const fare=S.fees.fare;
+  let riders=0; const fare=S.fees.fare; crewRoutes("ferrycrew",S.ferry.routes.length);
   for(const r of S.ferry.routes){ const A=W.piers.find(p=>p.i===r.a),B=W.piers.find(p=>p.i===r.b), path=waterPath(A.w,B.w); if(!path||!path.length) continue;
     let near=0; for(const h of P.homes) if(dist(h.i,A.i)<=10||dist(h.i,B.i)<=10) near+=unitsFor(S.tiles[h.i])*occ*1.25;
-    const n=Math.min(FERRY_CAP,near*clamp(0.25-fare*0.04,0.04,0.25)); riders+=n;
-    W.ferries.push({id:r.id,a:A.i,b:B.i,path:[A.w].concat(path),riders:n}); }
+    const fq=routeFreq("ferrycrew",W.ferries.length,S.ferry.routes.length), n=Math.min(FERRY_CAP*fq,near*clamp(0.25-fare*0.04,0.04,0.25)*fq); riders+=n;
+    W.ferries.push({id:r.id,a:A.i,b:B.i,path:[A.w].concat(path),riders:n,freq:fq}); }
   // trade and noise
   let served=0, indJobs=0;
   for(const w of P.work){ const c=S.tiles[w.i], fr=isFreight(c);
@@ -2004,6 +2020,214 @@ function canDrop(c){ return c.lv===undefined||S.month-c.lv>=LEVEL_HOLD; }
 function towerUp(c,i){ levelUp(c);
   if(c.k===K.RES){ addNews(c.lvl===4?"A home at "+streetName(i)+" was upgraded to a residential tower.":"The residential tower at "+streetName(i)+" grew taller.");
     if(sparkles.length<12) sparkles.push({i,t:performance.now()}); } }
+
+
+// ---------------------------------------------------------------- v3.3: city departments and services
+const DEPTS=[
+  {id:"safety",name:"Public Safety",roles:["police","fire","ems","dispatch","traffic"],what:"Police, firefighters, paramedics, dispatchers, and traffic officers keep people safe and reach emergencies quickly.",fix:["Hire firefighters so a truck answers every fire.","Add an Urgent Care or Hospital and hire paramedics.","Build a 911 Dispatch Center and hire dispatchers."]},
+  {id:"works",name:"Public Works",roles:["crew","plow","sanitation","utility"],what:"Crews that fix roads, plow snow, sweep streets, and keep water and power running.",fix:["Hire plow crews before winter.","Hire utility workers to prevent outages.","Keep enough road and sanitation crews for the size of town."]},
+  {id:"parks",name:"Parks and Recreation",roles:["grounds","ranger","lifeguard"],what:"Park workers, rangers, and lifeguards keep parks, trails, and swimming spots clean and safe.",fix:["Build a Parks Department and hire Park Workers.","Hire rangers for trails, forests, and lakes.","Hire lifeguards for pools, marinas, and beaches."]},
+  {id:"edu",name:"Education",roles:["teacher","librarian"],what:"Teachers and librarians raise school capacity, school quality, and the town's education level.",fix:["Hire teachers to add seats and raise quality.","Build a Library and hire librarians.","Build schools close to homes."]},
+  {id:"transit",name:"Transit",roles:["driver","ferrycrew","harbor"],what:"Bus drivers and ferry crews run the routes, and harbor patrol keeps the water safe and the port moving.",fix:["Keep at least one driver or crew on every route.","Add a second driver to a route for more frequent service.","Hire harbor patrol for the port and waterfront."]},
+  {id:"inspect",name:"Inspections",roles:["inspector","code","animal"],what:"Inspectors, code officers, and animal control keep buildings sound and neighborhoods free of strays.",fix:["Hire building inspectors as the town grows.","Use code enforcement lightly. Too much costs Liberty and Trust.","Hire animal control to handle strays."]},
+];
+const NEW_STAFF={
+  fire:{name:"Firefighters",one:"Firefighter",wage:4000,color:"#B8322A",hat:"#F2C230",veh:"firetruck",home:"Fire Station",build:"fire",desc:"Drive fire trucks to fires. Coverage lowers fire risk and insurance costs."},
+  ems:{name:"Paramedics and EMTs",one:"Paramedic",wage:3900,color:"#2A8A8F",hat:"#F4F4F4",veh:"ambulance",home:"Urgent Care or Hospital",build:"b_urgent_care",desc:"Answer medical calls by ambulance, improving health and happiness."},
+  dispatch:{name:"Dispatchers",one:"Dispatcher",wage:3200,color:"#5A4E8E",hat:"#2E2A4A",home:"911 Dispatch Center",build:"dispatch",desc:"Speed up the response of every emergency crew."},
+  traffic:{name:"Traffic Officers",one:"Traffic officer",wage:3400,color:"#C8D43A",hat:"#1F3A6B",desc:"Direct traffic at busy intersections to ease congestion."},
+  plow:{name:"Plow and Sweeper Crews",one:"Plow and sweeper driver",wage:3300,color:"#E06A1E",hat:"#333333",veh:"plow",home:"Public Works Yard",build:"worksyard",desc:"Plow snow in winter and sweep streets the rest of the year."},
+  utility:{name:"Water and Utility Workers",one:"Utility worker",wage:3700,color:"#3E7FB0",hat:"#F4EFE6",veh:"utility",desc:"Maintain water and power lines. Shortages and outages happen without them."},
+  ranger:{name:"Park Rangers",one:"Park ranger",wage:3100,color:"#6B5A3A",hat:"#A88A5A",home:"Trails, or a forest or lake parcel",build:"trails",desc:"Patrol trails, forests, and lakes, adding safety and tourism."},
+  lifeguard:{name:"Lifeguards",one:"Lifeguard",wage:2400,color:"#E8452F",hat:"#F4F4F4",home:"Public Pool, Marina, or beach",build:"marina",desc:"Watch pools, marinas, and beaches, adding safety and tourism."},
+  teacher:{name:"Teachers",one:"Teacher",wage:3800,color:"#8E4E6E",hat:"#5A3048",home:"School",build:"elementary",desc:"Add classroom seats and raise school quality."},
+  librarian:{name:"Librarians",one:"Librarian",wage:3000,color:"#4F6B55",hat:"#C9B79A",home:"Library",build:"library",desc:"Make the library raise education and happiness."},
+  driver:{name:"Bus Drivers",one:"Bus driver",wage:2000,color:"#2F6FA8",hat:"#1B2A41",veh:"bus",home:"Bus route",build:"busstation",desc:"Each route needs a driver. A second driver runs buses more often."},
+  ferrycrew:{name:"Ferry Crews",one:"Ferry crew member",wage:2400,color:"#1F5A7A",hat:"#F4F4F4",veh:"ferry",home:"Ferry route",build:"dock",desc:"Each ferry route needs a crew. A second crew runs more crossings."},
+  harbor:{name:"Harbor Patrol",one:"Harbor patrol officer",wage:3600,color:"#24384F",hat:"#F4F4F4",veh:"patrol",home:"Dock, Marina, or Port",build:"dock",desc:"Keeps boaters safe and makes the port more efficient."},
+  code:{name:"Code Enforcement",one:"Code officer",wage:3500,color:"#6A6E78",hat:"#3A3E48",desc:"Presses owners to fix neglected buildings. Overuse costs Liberty and Trust."},
+  animal:{name:"Animal Control",one:"Animal control officer",wage:2800,color:"#9A7A4A",hat:"#5A4428",veh:"animal",home:"Animal Shelter",build:"shelter",desc:"Rounds up strays and keeps neighborhoods calm."},
+};
+Object.assign(STAFF,NEW_STAFF);
+for(const d of DEPTS) for(const k of d.roles) STAFF[k].dept=d.id;
+const STAFF_MAX=30;
+Object.assign(CIVIC,{
+  dispatch:{name:"911 Dispatch Center",cost:120000,upkeep:3000,power:"safety",size:1,style:"dispatch911",needRoad:true},
+  worksyard:{name:"Public Works Yard",cost:80000,upkeep:2000,power:"roads",size:1,style:"works_yard",needRoad:true},
+  shelter:{name:"Animal Shelter",cost:50000,upkeep:1200,power:"safety",size:1,style:"animal_shelter",needRoad:true},
+});
+const EMS_HOMES={b_urgent_care:1,b_hospital:1,b_hospital_campus:1};
+function blankSvc(){ return {auto:{},fires:[],snow:0,outage:0,seen:{driver:0,ferrycrew:0},log:{fires:0,out:0,burned:0,calls:0,answered:0,snows:0,outages:0},seq:1}; }
+function svc(){ if(!S.svc) S.svc=blankSvc(); return S.svc; }
+const staffN=k=>(S.staff&&S.staff[k])||0;
+const isWinter=m=>[11,0,1].includes(m%12);
+let SITES={};
+// Separate random stream so service events do not disturb the rest of the simulation.
+function srng(){ const v=svc(); v.seed=((v.seed||((S.seed||7)*2654435761))>>>0); v.seed=(Math.imul(v.seed,1664525)+1013904223)>>>0; return v.seed/4294967296; }
+
+// Scan home buildings once per recompute, before transit and schools are computed.
+function scanSites(population){
+  svc(); const T={fire:[],ems:[],dispatch:[],plow:[],utility:[],ranger:[],lifeguard:[],teacher:[],librarian:[],animal:[],driver:[],junctions:[],wild:0,beach:0,seats:0,neglect:0};
+  for(const p of S.land?S.land.owned:[]){ const t=PMAP[p]; if(t==="forest"||t==="lake") T.wild++; if(t==="coast") T.beach++; }
+  for(let i=0;i<S.tiles.length;i++){ const c=S.tiles[i]; if(c.k<K.RES||c.k===K.WILD||c.ref!==undefined||c.lvl<=0) continue;
+    if(!c.civic&&c.k!==K.CHURCH&&(c.dmg||0)>30) T.neglect++;
+    let k=null; const id=c.civic;
+    if(id==="fire") k="fire"; else if(id==="dispatch") k="dispatch"; else if(id==="worksyard") k="plow"; else if(id==="water") k="utility"; else if(id==="trails") k="ranger";
+    else if(id==="pool"||id==="marina") k="lifeguard"; else if(id==="library") k="librarian"; else if(id==="shelter") k="animal"; else if(id==="busstation") k="driver";
+    else if(id&&CIVIC[id].school){ k="teacher"; T.seats+=CIVIC[id].cap; }
+    else if(c.b&&EMS_HOMES[c.b]) k="ems";
+    if(k) T[k].push({i,acc:accessRoad(i%GRID,(i/GRID)|0,sizeOf(c))});
+  }
+  T.pop=population; T.grow=clamp((population-1500)/3000,0,1);
+  T.teachNeed=T.teacher.length?Math.max(1,T.seats/300):0;
+  T.teachCov=T.teachNeed?Math.min(1,staffN("teacher")/T.teachNeed):0;
+  T.libNeed=T.librarian.length*2; T.libCov=T.libNeed?Math.min(1,staffN("librarian")/T.libNeed):0;
+  // Schools come with core staff. Larger towns lean on hired teachers.
+  T.teachMul=1-0.1*T.grow*(1-T.teachCov)+0.25*T.teachCov;
+  SITES=T; return T;
+}
+// New routes come with one operator. Operators the player releases stay released.
+function crewRoutes(k,n){ const v=svc(), seen=v.seen[k]||0;
+  if(n>seen) S.staff[k]=Math.min(STAFF_MAX,staffN(k)+(n-seen));
+  else if(n<seen) S.staff[k]=Math.max(0,staffN(k)-(seen-n));
+  v.seen[k]=n; }
+// Service level for route index j: 0 unstaffed, 1 normal, 1.25 with a second operator.
+function routeFreq(k,j,n){ const s=staffN(k); return s<=j?0:s>=n+j+1?1.25:1; }
+
+function computeServices(P,o){
+  const T=SITES, v=svc(), pop=o.pop, tr=S.stats.traffic, perK=Math.max(0.8,pop/1000);
+  for(const i of P.streets||P.roads){ const x=i%GRID,y=(i/GRID)|0; let n=0; for(const [a,b] of DIRS) if(isStreet(x+a,y+b)) n++; if(n>=3) T.junctions.push(i); }
+  T.harbor=WORLD.piers.concat(WORLD.ports);
+  const has={fire:T.fire.length,ems:T.ems.length,dispatch:T.dispatch.length,plow:T.plow.length,animal:T.animal.length,teacher:T.teacher.length,librarian:T.librarian.length,
+    ranger:T.ranger.length+T.wild,lifeguard:T.lifeguard.length+T.beach,driver:TOWN.routes.length,ferrycrew:WORLD.ferries.length,harbor:T.harbor.length,grounds:S.stats.grounds.dept};
+  const need={police:perK*1.5,crew:Math.max(1,P.roads.length/80),inspector:Math.max(1,o.developed/70),sanitation:Math.max(1,pop/700+(S.stats.tourists||200)/1500),
+    grounds:S.stats.grounds.need,fire:Math.max(1,pop/1200),ems:Math.max(1,pop/1200),dispatch:Math.max(1,pop/3000),traffic:Math.max(1,T.junctions.length/6),
+    plow:Math.max(1,P.roads.length/100),utility:Math.max(1,pop/1500),ranger:Math.max(1,T.ranger.length+T.wild*1.5),lifeguard:Math.max(1,T.lifeguard.length*1.5+T.beach*2),
+    teacher:T.teachNeed,librarian:T.libNeed,driver:TOWN.routes.length,ferrycrew:WORLD.ferries.length,harbor:Math.max(1,WORLD.ports.length*2+WORLD.piers.length*0.5),
+    code:Math.max(1,o.developed/100),animal:Math.max(1,pop/2500)};
+  const R={};
+  for(const d of DEPTS) for(const k of d.roles){
+    const ok=has[k]===undefined||!!has[k];
+    if(!ok&&NEW_STAFF[k]&&staffN(k)&&k!=="driver"&&k!=="ferrycrew") S.staff[k]=0;
+    const nd=ok?need[k]:0, n=staffN(k), a=v.auto[d.id];
+    let cnt=n;
+    if(a&&ok){ cnt=clamp(Math.ceil(nd*a/100-1e-6),0,STAFF_MAX); if(k==="code") cnt=Math.min(cnt,Math.max(1,Math.floor(nd))); S.staff[k]=cnt; }
+    R[k]={n:cnt,need:nd,ok,cov:nd?Math.min(1,cnt/nd):0};
+  }
+  const c=k=>R[k].cov;
+  const resp=1+0.5*c("dispatch");
+  const E={};
+  E.resp=resp;
+  E.respMin=Math.round(12/(0.6+0.4*Math.max(c("fire"),c("ems")))/resp);
+  E.fire=Math.min(1,c("fire")*(1+0.2*(resp-1)));
+  E.ems=Math.min(1,c("ems")*(1+0.2*(resp-1)));
+  E.fireRisk=0.05*(1-0.5*E.fire)*(1.3-0.3*Math.min(1,o.fireCov));
+  E.insurance=Math.round(110-30*E.fire);
+  E.insSave=(110-E.insurance)*12*0.5;
+  E.outageRisk=0.05*(1-c("utility"))*(0.4+0.6*T.grow);
+  E.outage=v.outage>0?0.12:0;
+  E.snow=v.snow;
+  const over=R.code.need?Math.max(0,R.code.n/R.code.need-1.25):0;
+  E.codeOver=Math.min(8,over*4);
+  E.order=2*c("ranger")+2*c("lifeguard")+1.5*c("harbor")+1*c("animal")+1.5*c("dispatch")+1.5*E.fire;
+  E.tour=4*c("ranger")+4*c("lifeguard")+1.5*c("harbor");
+  E.health=5*E.ems;
+  E.happy=1.5*E.ems+1.5*c("librarian")+1*c("animal")+1*c("lifeguard")+0.5*c("ranger")+0.5*c("harbor")+0.5*E.fire;
+  E.clean=6*c("plow")+3*c("animal");
+  E.schoolQ=8*c("teacher")-4*T.grow*(1-c("teacher"));
+  E.port=0.02*c("harbor")*(WORLD.ports.length?1:0);
+  tr.eduTarget=clamp(tr.eduTarget+10*c("teacher")+6*c("librarian"),0,100);
+  tr.family=Math.min(1,tr.family+0.1*c("teacher"));
+  // traffic officers and snow
+  if(c("traffic")||v.snow){
+    tr.congestion=clamp((tr.congestion+0.2*v.snow)*(1-0.3*c("traffic")),0,1);
+    tr.commuteMin=Math.max(6,Math.round(12+18*tr.congestion+10*(P.farShare||0)*(1-tr.share)-6*tr.share-(WORLD.ramps?Math.min(4,WORLD.hw/8):0)+4*v.snow));
+  }
+  if(E.port){ const w=S.stats.world; w.ships=Math.round(w.ships*(1+0.2*c("harbor"))); }
+  S.stats.svc={roles:R,fx:E,depts:{},payroll:0,heads:0,sites:{dispatch:T.dispatch.length,worksyard:T.plow.length,shelter:T.animal.length}};
+  return E;
+}
+const DEPT_BLD={safety:"dispatch",works:"worksyard",inspect:"shelter"};
+function deptCosts(exp){
+  const V=S.stats.svc; V.payroll=0; V.heads=0;
+  for(const d of DEPTS){ let heads=0,pay=0,cov=0,n=0;
+    for(const k of d.roles){ const r=V.roles[k]; heads+=r.n; pay+=r.n*STAFF[k].wage; if(r.ok&&r.need){ cov+=r.cov; n++; } }
+    const b=DEPT_BLD[d.id], extra=b?V.sites[b]*CIVIC[b].upkeep:0;
+    exp["d_"+d.id]=pay+extra;
+    V.depts[d.id]={heads,pay,cost:pay+extra+(d.id==="parks"?exp.parksdept-V.roles.grounds.n*STAFF.grounds.wage:0),cov:n?cov/n:0,active:n};
+    V.payroll+=pay; V.heads+=heads; }
+  exp.d_parks-=V.roles.grounds.n*STAFF.grounds.wage; // already counted under Parks Department
+}
+// Performance: half coverage, half results.
+function rateDepts(){
+  const st=S.stats, V=st.svc, L=svc().log, R=V.roles;
+  const res={safety:[["Low crime",1-st.crime/60],["Fire protection",Math.min(1,st.fireCoverage)],["Fires put out",L.fires?L.out/Math.max(1,L.out+L.burned):0.7]],
+    works:[["Road condition",st.roadCondition/100],["Clean streets",S.clean/100],["Reliable utilities",Math.min(st.waterCoverage,st.powerCov)]],
+    parks:[["Park condition",st.grounds.cond/100],["Park cleanliness",st.grounds.clean/100]],
+    edu:[["School quality",st.schoolQuality/100],["Education level",clamp((S.edu||50)/80,0,1)]],
+    transit:[["Routes running",(R.driver.need+R.ferrycrew.need)?(Math.min(R.driver.n,R.driver.need)+Math.min(R.ferrycrew.n,R.ferrycrew.need))/(R.driver.need+R.ferrycrew.need):0.6],["Smooth traffic",1-st.traffic.congestion]],
+    inspect:[["Building condition",st.bldgCondition/100],["Respect for owners",1-V.fx.codeOver/8]]};
+  for(const d of DEPTS){ const D=V.depts[d.id], parts=res[d.id].map(([n,x])=>[n,clamp(x,0,1)]), avg=parts.reduce((a,p)=>a+p[1],0)/parts.length;
+    D.parts=parts; D.score=Math.round(100*(0.5*D.cov+0.5*avg)); }
+}
+function setAutoStaff(id,pct){ if(!DEPTS.some(d=>d.id===id)) return {ok:false};
+  const v=svc(); pct=clamp(Math.round(pct)||0,0,100); if(pct) v.auto[id]=pct; else delete v.auto[id];
+  recompute(false); recompute(false); syncWalkers(); renderTop(); autosave(); return {ok:true}; }
+function staffGate(k,n){ const s=NEW_STAFF[k]; if(!s||n<=staffN(k)) return null; const r=S.stats.svc.roles[k];
+  return r.ok?null:blocked(s.home+" needed","You need this first to hire "+s.name+": "+s.home+"."); }
+
+// ---------------------------------------------------------------- incidents
+function burnable(c){ return isBuilding(c)&&(c.k===K.RES||c.k===K.COM||c.k===K.IND||c.k===K.BIZ); }
+function startFire(i,spread){
+  const v=svc();
+  if(i===undefined){ const L=PLACES.homes.concat(PLACES.work); if(!L.length) return null; i=L[Math.floor(srng()*L.length)].i; }
+  i=anchorOf(i); const c=S.tiles[i]; if(!burnable(c)||v.fires.some(f=>f.i===i)||v.fires.length>=6) return null;
+  const f={id:v.seq++,i,acc:accessRoad(i%GRID,(i/GRID)|0,sizeOf(c)),age:0,t:0,spread:!!spread};
+  v.fires.push(f); v.log.fires++;
+  if(!spread){ addNews("A fire broke out at "+streetName(i)+"."); toast("Fire reported","A building is burning at "+streetName(i)+". "+(staffN("fire")?"Firefighters are on the way.":"No firefighters are on staff to respond."),"warn"); }
+  return f;
+}
+function endFire(f,saved){
+  const v=svc(), c=S.tiles[f.i]; v.fires=v.fires.filter(q=>q!==f);
+  if(burnable(c)) c.dmg=clamp((c.dmg||0)+(saved?4:22),0,90);
+  if(saved){ v.log.out++; addNews("Firefighters put out the fire at "+streetName(f.i)+"."); }
+  else { v.log.burned++; addNews("The fire at "+streetName(f.i)+" burned out and left heavy damage."); }
+}
+function spreadFire(f){
+  const c=S.tiles[f.i], n=sizeOf(c), x=f.i%GRID, y=(f.i/GRID)|0, L=[];
+  for(let j=-1;j<=n;j++) for(let k=-1;k<=n;k++){ if(!inBounds(x+k,y+j)) continue; const a=anchorOf(idx(x+k,y+j)); if(a!==f.i&&burnable(S.tiles[a])&&!L.includes(a)&&!svc().fires.some(q=>q.i===a)) L.push(a); }
+  if(!L.length) return null; const g=startFire(L[Math.floor(srng()*L.length)],true);
+  if(g) addNews("Fire spread to "+streetName(g.i)+"."); return g;
+}
+function startSnow(){ const v=svc(); v.snow=1; v.log.snows++; plowed.clear();
+  addNews("Heavy snow is slowing traffic."); toast("Snowstorm","Snow is slowing traffic. "+(staffN("plow")?"Plow crews are clearing the roads.":"Plow crews from a Public Works Yard would clear it."),"warn"); recompute(false); }
+function startOutage(){ const v=svc(); v.outage=1; v.log.outages++;
+  addNews("A utility outage cut water and power service."); toast("Utility outage","Water and power service dropped. Utility workers prevent outages.","warn"); recompute(false); }
+const livePlay=()=>typeof speed!=="undefined"&&speed>0&&timeScale<=1;
+function tickServices(){
+  const v=svc(), V=S.stats.svc, E=V.fx, R=V.roles, c=k=>R[k].cov;
+  // Fires still burning at month end are settled here.
+  for(const f of v.fires.slice()){
+    if(!burnable(S.tiles[f.i])){ v.fires=v.fires.filter(q=>q!==f); continue; }
+    f.age++;
+    // In live play the trucks get time to arrive before the month settles it.
+    if(f.age<(livePlay()?8:1)) continue;
+    if(E.fire>0&&(f.truck||srng()<0.5+0.5*E.fire)){ endFire(f,true); continue; }
+    if(!f.spread&&srng()<0.4) spreadFire(f);
+    endFire(f,false);
+  }
+  if(S.month>=3&&!v.fires.length&&srng()<E.fireRisk) startFire();
+  // medical calls
+  const calls=Math.max(1,Math.round(S.stats.population/800)); v.log.calls+=calls; v.log.answered+=Math.round(calls*E.ems);
+  // snow
+  if(v.snow>0){ v.snow=Math.max(0,v.snow-0.5-c("plow")); if(!isWinter(S.month+1)&&v.snow<0.6) v.snow=0; }
+  else if(S.month>=3&&isWinter(S.month+1)&&srng()<0.35) startSnow();
+  // outages
+  if(v.outage>0) v.outage--;
+  else if(S.month>=3&&srng()<E.outageRisk) startOutage();
+  // code enforcement
+  if(c("code")>0){ const k=3*c("code")+(E.codeOver?1:0); for(const t of S.tiles) if(burnable(t)&&(t.dmg||0)>30) t.dmg=Math.max(30,t.dmg-k); }
+}
 
 function maybeEvent(){
   if (S.month < 3) return;
@@ -2687,7 +2911,7 @@ function dropInSprite(key,style,size){
   }
   if (style==="@townhall"){ const f=slotFiles("townhall")[0]; return f?fileSprite(f,1):null; }
   if (style==="@factory" && size===2){ const f=slotFiles("factory2")[0]; return f?fileSprite(f,2):null; }
-  if (["school_elementary","school_middle","school_high","bus_station","bus_stop","parks_dept"].concat(V32_STYLES).includes(style) && IMG[style]) return fileSprite(style,size);
+  if (["school_elementary","school_middle","school_high","bus_station","bus_stop","parks_dept"].concat(V32_STYLES,V33_STYLES).includes(style) && IMG[style]) return fileSprite(style,size);
   if (style.indexOf("@file:")===0) return fileSprite(style.slice(6),size);
   return null;
 }
@@ -2749,6 +2973,7 @@ function propFor(i){
 const H_WALLS=["#EFE6D2","#C9D6C0","#E6CF9C","#C8D3DC","#D9B8A0","#B9775C"], H_ROOFS=["#4E5A66","#7A4034","#4A6352","#6A5444","#3E4248","#86603E"];
 function drawExtra(g,o,ox,oy,key,style,size,rnd,pick,col,icon,badges){
   if (drawV31(g,o,ox,oy,style)) return true;
+  if (drawV33(g,o,style)) return true;
   if (drawV32(g,o,ox,oy,style,size,badges,col,icon)) return true;
   const n=Number(style.slice(-1));
   const chimney=(x,y,z)=>o.box(x,y,x+3.5,y+5,z,z+12,"#9C4F3A","#5A5A5A");
@@ -3021,7 +3246,7 @@ function draw(){
     ctx.drawImage(ch.c, cx*CH*TS, cy*CH*TS, CH*TS+0.5, CH*TS+0.5);
   }
   const yEnd=Math.min(GRID-1,y1+6), xs=Math.max(0,x0-3);
-  drawBoats();
+  drawSnow(x0,x1,y0,y1); drawBoats();
   badgeQ.length=0; drawRoutes(); bucketVehicles(x0,x1,y0,yEnd);
   const selA=selected&&!selWalker?anchorOf(idx(selected.x,selected.y)):-1, hovA=hover&&inBounds(hover.x,hover.y)?anchorOf(idx(hover.x,hover.y)):-1;
   for (let y=y0;y<=yEnd;y++){ if(!rowBuckets[y]) rowBuckets[y]=[]; rowBuckets[y].length=0; }
@@ -3054,7 +3279,7 @@ function draw(){
   }
   for (let y=y0;y<=yEnd;y++) for (const w of rowBuckets[y]) if (w.tend) drawTending(w);
   // overlays
-  drawCoverage(); drawSparkles(); drawParcelLabels(); drawDragLine();
+  drawCoverage(); drawSparkles(); drawIncidents(); drawParcelLabels(); drawDragLine();
   badgesDrawn=badgeQ.length;
   for (const [b,bx,by] of badgeQ) drawBadge(ctx,bx+b.x,by+b.y,b.icon,b.col,b.r);
   if (selWalker){ ctx.strokeStyle="#E3C98A"; ctx.lineWidth=2.5/z; ctx.beginPath(); ctx.arc(selWalker.x,selWalker.y-6,11,0,7); ctx.stroke(); }
@@ -3098,7 +3323,8 @@ function validPlace(p){ return p && S.tiles[p.acc].k===K.ROAD && S.tiles[p.i].lv
 function nextTrip(w){
   w.pi=0; w.inside=false; w.tend=false;
   if (w.staff==="grounds"){ parkTrip(w); return; }
-  if (w.staff){ const r=pickOne(PLACES.streets||PLACES.roads); if(r!==null) findPath(w.t,r,w.path); return; }
+  if (w.staff){ const sp=staffSpot(w.staff); if(sp!==null){ if(sp===w.t){ w.path.length=0; w.wait=4; return; } if(findPath(w.t,sp,w.path)) return; }
+    const r=pickOne(PLACES.streets||PLACES.roads); if(r!==null) findPath(w.t,r,w.path); return; }
   let dest, kind;
   const r=Math.random();
   const hi=TOWN.homes[w.home.i];
@@ -3136,20 +3362,20 @@ function syncWalkers(){ syncVehicles(); syncBoats();
   while(n<want){ if(!spawnCitizen()) break; n++; }
   for (let i=walkers.length-1;i>=0&&n>want;i--) if(!walkers[i].staff&&walkers[i]!==selWalker){ release(walkers[i]); walkers.splice(i,1); n--; }
   let budget=MAX_STAFF_VIS;
-  for (const k of ["grounds"].concat(Object.keys(STAFF).filter(k=>k!=="grounds"))){
-    const target=Math.min(S.staff[k],budget); budget-=target;
+  for (const k of Object.keys(NEW_STAFF).filter(k=>!NEW_STAFF[k].veh).concat(["grounds"],Object.keys(STAFF).filter(k=>k!=="grounds"&&!NEW_STAFF[k]))){
+    const target=Math.min(S.staff[k]||0,budget,NEW_STAFF[k]?4:99); budget-=target;
     let have=walkers.filter(w=>w.staff===k).length;
-    while(have<target){ const w=getWalker(); w.staff=k; w.shirt=STAFF[k].color; w.skin=pickOne(SKIN); w.off=(Math.random()<0.5?-1:1)*15; w.speed=30; w.name=pickOne(FIRST)+" "+pickOne(LAST); w.age=24+Math.floor(Math.random()*30); w.home=null; w.work=null; placeAt(w,pickOne(PLACES.streets||PLACES.roads)); nextTrip(w); walkers.push(w); have++; }
+    while(have<target){ const w=getWalker(); w.staff=k; w.shirt=STAFF[k].color; w.skin=pickOne(SKIN); w.off=(Math.random()<0.5?-1:1)*15; w.speed=30; w.name=pickOne(FIRST)+" "+pickOne(LAST); w.age=24+Math.floor(Math.random()*30); w.home=null; w.work=null; { const sp=staffSpot(k); placeAt(w,sp!==null?sp:pickOne(PLACES.streets||PLACES.roads)); } nextTrip(w); walkers.push(w); have++; }
     for (let i=walkers.length-1;i>=0&&have>target;i--) if(walkers[i].staff===k){ release(walkers[i]); walkers.splice(i,1); have--; }
   }
 }
-function resetWalkers(){ resetVehicles(); boats.length=0; shipments=0; sparkles.length=0; while(walkers.length) release(walkers.pop()); selWalker=null; syncWalkers(); }
+function resetWalkers(){ resetVehicles(); boats.length=0; shipments=0; sparkles.length=0; resetServices(); while(walkers.length) release(walkers.pop()); selWalker=null; syncWalkers(); }
 function updateWalkers(dt){
   let paths=0;
   for (const w of walkers){
     if (w.wait>0){ w.wait-=dt; if(w.tend) stepTending(w,dt); if(w.wait<=0){ if(paths>12){w.wait=0.05;continue;} paths++; nextTrip(w);} continue; }
     if (w.pi>=w.path.length && w.staff==="grounds" && tendPark(w)) continue;
-    if (w.pi>=w.path.length){ w.wait=w.staff?0.2:0.5+Math.random()*2.5; w.inside=!w.staff && w!==selWalker && w.seed<0.5 && w.kind!=="fun" && w.kind!=="bus"; if(w.kind==="bus") w.wait+=3; continue; }
+    if (w.pi>=w.path.length){ w.wait=w.staff?(NEW_STAFF[w.staff]?3:0.2):0.5+Math.random()*2.5; w.inside=!w.staff && w!==selWalker && w.seed<0.5 && w.kind!=="fun" && w.kind!=="bus"; if(w.kind==="bus") w.wait+=3; continue; }
     const n=w.path[w.pi];
     if (S.tiles[n].k!==K.ROAD){ w.path.length=0; w.pi=0; continue; }
     const tx=(n%GRID)*TS+32+w.off, ty=((n/GRID)|0)*TS+32+w.off, dx=tx-w.x, dy=ty-w.y, d=Math.hypot(dx,dy), s=w.speed*dt;
@@ -3232,6 +3458,7 @@ const CAR_COLS=["#A8452F","#3E6F8C","#E6E0D2","#4F7A55","#C49A3C","#6B5A7A","#8A
 const VSPR={};
 // Draws a vehicle centered on (cx,cy). dir 0 N, 1 E, 2 S, 3 W.
 function paintVehicle(g,cx,cy,type,col,dir){
+  if(SVC_VEH[type]) return paintSvc(g,cx,cy,type,dir);
   const truck=type==="truck", bus=type!=="car", L=truck?28:bus?30:17, Wd=bus?10:8.5, H=bus?8:4;
   const horiz=dir===1||dir===3, sgn=(dir===1||dir===2)?1:-1;
   const rr=(x,y,w,h,r,f,s)=>{ g.beginPath(); if(g.roundRect) g.roundRect(x,y,w,h,r); else g.rect(x,y,w,h); g.fillStyle=f; g.fill(); if(s){g.strokeStyle=s;g.lineWidth=0.6;g.stroke();} };
@@ -3357,7 +3584,7 @@ const MAX_CARS=120, MAX_SCHOOL_BUSES=16, LANE=6.5, DAY_LEN=48;
 const vPool=[], vehicles=[];
 let dayClock=2, forceCars=0, vehiclesDrawn=0, showRoutes=false, vSeq=1, boarded=0;
 function dayPhase(){ const t=dayClock%DAY_LEN; return t<16?"morning":(t>=24&&t<40)?"afternoon":"midday"; }
-function getV(type){ const v=vPool.pop()||{path:[]}; Object.assign(v,{id:vSeq++,type,pi:0,wait:0,dir:1,hidden:false,riders:0,route:null,school:null,halts:null,leg:"",kind:"home",home:null,work:null,dest:null,boarded:0}); v.path.length=0; vehicles.push(v); return v; }
+function getV(type){ const v=vPool.pop()||{path:[]}; Object.assign(v,{id:vSeq++,type,pi:0,wait:0,dir:1,hidden:false,riders:0,route:null,school:null,halts:null,leg:"",kind:"home",home:null,work:null,dest:null,boarded:0,job:0,base:0,second:false}); v.path.length=0; vehicles.push(v); return v; }
 function dropV(i){ vPool.push(vehicles[i]); vehicles.splice(i,1); }
 function dirOf(a,b){ const d=b-a; return d===1?1:d===-1?3:d>0?2:0; }
 const laneOf=(t,v)=>S.tiles[t].hw?(v&&v.id%2?8:18):LANE;
@@ -3405,11 +3632,14 @@ function syncVehicles(){
   for(let i=vehicles.length-1;i>=0;i--){ const v=vehicles[i];
     if(!ok(v)){ dropV(i); continue; }
     if(v.type==="car"){ if(!validPlace(v.home)) dropV(i); else if(v.work&&!validPlace(v.work)) v.work=null; }
-    else if(v.type==="bus"){ const r=TOWN.routes.find(r=>r.id===v.route); if(!r||r.path.join()!==v.sig) dropV(i); else v.r=r; }
+    else if(SVC_VEH[v.type]) continue;
+    else if(v.type==="bus"){ const r=TOWN.routes.find(r=>r.id===v.route); if(!r||!r.freq||r.path.join()!==v.sig||(v.second&&r.freq<=1)) dropV(i); else v.r=r; }
     else if(v.type==="truck"){ if(!WORLD.freight.length) dropV(i); }
     else if(!TOWN.schools.some(s=>s.i===v.school&&s.acc>=0)) dropV(i);
   }
-  for(const r of TOWN.routes){ if(vehicles.some(v=>v.type==="bus"&&v.route===r.id)) continue;
+  for(const r of TOWN.routes){ if(!r.freq) continue;
+    if(r.freq>1&&!vehicles.some(v=>v.type==="bus"&&v.route===r.id&&v.second)){ const v=getV("bus"); v.second=true; v.route=r.id; v.r=r; v.sig=r.path.join(); v.col=r.col; v.speed=58; v.path=r.path.slice(1); v.halts=r.halts.slice(1).map(h=>h-1); v.halts.push(v.path.length-1); v.pi=Math.floor(v.path.length/2); putV(v,r.path[v.pi],dirOf(r.path[v.pi],v.path[v.pi])); }
+    if(vehicles.some(v=>v.type==="bus"&&v.route===r.id&&!v.second)) continue;
     const v=getV("bus"); v.route=r.id; v.r=r; v.sig=r.path.join(); v.col=r.col; v.speed=58; v.path=r.path.slice(1); v.halts=r.halts.slice(1).map(h=>h-1); v.halts.push(v.path.length-1); putV(v,r.path[0],dirOf(r.path[0],v.path[1])); }
   let nb=vehicles.filter(v=>v.type==="school").length;
   for(const s of TOWN.schools){ if(s.acc<0) continue; const want=s.id==="high"?3:2;
@@ -3423,17 +3653,19 @@ function syncVehicles(){
   while(n<want){ const v=getV("car"); v.col=pickOne(CAR_COLS); v.speed=60+Math.random()*20; v.home=pickOne(PLACES.homes); v.work=pickOne(PLACES.work); v.hidden=true; putV(v,v.home.acc,1); carTrip(v);
     if(v.path.length>1){ v.pi=1+Math.floor(Math.random()*(v.path.length-1)); putV(v,v.path[v.pi-1],dirOf(v.path[v.pi-1],v.path[v.pi])); } n++; }
   for(let i=vehicles.length-1;i>=0&&n>want;i--) if(vehicles[i].type==="car"){ dropV(i); n--; }
+  syncServices();
 }
 function resetVehicles(){ while(vehicles.length) dropV(vehicles.length-1); dayClock=2; boarded=0; }
 const laneOcc=new Map();
 function updateVehicles(dt){
-  dayClock+=dt; let paths=0;
+  dayClock+=dt; let paths=0; updateServices(dt); const snowF=1-0.4*svc().snow;
   const slow=1-0.45*(S.stats.traffic?S.stats.traffic.congestion:0);
   laneOcc.clear();
   for(const v of vehicles) if(!v.hidden&&v.pi<v.path.length){ const k=v.path[v.pi]*4+v.dir; let a=laneOcc.get(k); if(!a) laneOcc.set(k,a=[]); a.push(v); }
   for(const v of vehicles){
     if(v.wait>0){ v.wait-=dt; if(v.wait>0) continue; }
     if(v.pi>=v.path.length){
+      if(SVC_VEH[v.type]){ if(!v.job&&paths>8&&!SVC_VEH[v.type].siren){ v.wait=0.05; continue; } paths++; svcArrive(v); continue; }
       if(v.type==="bus"){ v.pi=0; continue; }
       if(v.type==="school"){ if(v.leg==="morning"){ v.riders=0; } v.leg=""; schoolRun(v); continue; }
       if(!v.hidden){ v.hidden=true; v.wait=1+Math.random()*3; continue; }
@@ -3445,10 +3677,10 @@ function updateVehicles(dt){
     const tx=laneX(n,v.dir,v), ty=laneY(n,v.dir,v), hw=S.tiles[n].hw, dx=tx-v.x, dy=ty-v.y, d=Math.hypot(dx,dy);
     // keep a gap behind the vehicle ahead in the same lane
     const ahead=laneOcc.get(n*4+v.dir); let blockedBy=false;
-    if(!hw&&ahead&&ahead.length>1&&(v.stuck||0)<2.5) for(const o of ahead){ if(o===v) continue; const od=Math.hypot(tx-o.x,ty-o.y); if((od<d||(od===d&&o.id<v.id))&&d-od<(o.type==="car"?20:28)){ blockedBy=true; break; } }
+    if(!hw&&!v.job&&ahead&&ahead.length>1&&(v.stuck||0)<2.5) for(const o of ahead){ if(o===v) continue; const od=Math.hypot(tx-o.x,ty-o.y); if((od<d||(od===d&&o.id<v.id))&&d-od<(o.type==="car"?20:28)){ blockedBy=true; break; } }
     if(blockedBy){ v.stuck=(v.stuck||0)+dt; continue; }
-    const s=v.speed*(hw?1.9:v.type==="car"?slow:0.6+0.4*slow)*dt;
-    if(d<=s){ v.x=tx; v.y=ty; v.t=n; v.stuck=0;
+    const s=v.speed*(v.job?S.stats.svc.fx.resp:(hw?1.9:v.type==="car"?slow:0.6+0.4*slow)*(v.type==="plow"?1:snowF))*dt;
+    if(d<=s){ v.x=tx; v.y=ty; v.t=n; v.stuck=0; if(v.type==="plow") svcStep(v);
       if(v.halts&&v.halts.includes(v.pi)){
         v.wait=0.7;
         if(v.type==="bus"){ const per=Math.max(v.r.riders>=1?1:0,Math.round(v.r.riders/v.r.nodes.length/4)); if(v.pi===v.path.length-1) v.riders=0; else { v.riders=Math.min(40,v.riders+per); v.boarded+=per; boarded+=per; } }
@@ -3464,7 +3696,7 @@ function bucketVehicles(x0,x1,y0,y1){
   for(const v of vehicles){ if(v.hidden) continue; const r=clamp((v.y/TS)|0,0,GRID-1); if(r>=y0&&r<=y1&&v.x>x0*TS-30&&v.x<(x1+1)*TS+30) vRows[r].push(v); }
   vehiclesDrawn=0;
 }
-function drawVehicle(v){ const s=cam.z<1?0.4/cam.z+0.6:1; ctx.drawImage(vehicleSprite(v.type,v.col,v.dir),v.x-20*s,v.y-24*s,40*s,44*s); vehiclesDrawn++; }
+function drawVehicle(v){ const s=cam.z<1?0.4/cam.z+0.6:1; ctx.drawImage(vehicleSprite(v.type,v.col,v.dir),v.x-20*s,v.y-24*s,40*s,44*s); if(v.job) drawSiren(v); vehiclesDrawn++; }
 function routesVisible(){ return showRoutes||tool==="busstop"||tool==="busstation"||(selected&&!selWalker&&(()=>{const c=S.tiles[anchorOf(idx(selected.x,selected.y))];return c.stop||c.civic==="busstation";})()); }
 function drawRoutes(){
   if(!routesVisible()) return;
@@ -3571,7 +3803,7 @@ function paintBoat(g,cx,cy,type,dir,s){
   s=s||1; const horiz=dir===1||dir===3;
   g.save(); g.translate(cx,cy); g.scale(s,s);
   const L=type==="cargo"?64:type==="ferry"?34:18, Wd=type==="cargo"?18:type==="ferry"?13:8;
-  const hull=type==="cargo"?"#7A3A30":type==="ferry"?"#2F6FA8":type==="motor"?"#C0492F":"#F4F0E6";
+  const hull=type==="cargo"?"#7A3A30":type==="ferry"?"#2F6FA8":type==="patrol"?"#24384F":type==="motor"?"#C0492F":"#F4F0E6";
   g.strokeStyle="rgba(255,255,255,0.45)"; g.lineWidth=1.5;
   if(horiz){ g.scale(dir===3?-1:1,1);
     g.beginPath(); g.moveTo(-L/2,2); g.lineTo(-L/2-10,-3); g.moveTo(-L/2,3); g.lineTo(-L/2-10,7); g.stroke();
@@ -3581,6 +3813,7 @@ function paintBoat(g,cx,cy,type,dir,s){
     if(type==="cargo"){ const C=["#A8452F","#2F6FA8","#C49A3C","#3E7A5C"]; for(let i=0;i<5;i++){ g.fillStyle=C[i%4]; g.fillRect(-L/2+16+i*8,-7,7,9); g.fillStyle="rgba(0,0,0,0.25)"; g.fillRect(-L/2+16+i*8,0,7,2);} g.fillStyle="#F4F0E6"; g.fillRect(-L/2+3,-13,10,15); g.fillStyle="#3A4E60"; g.fillRect(-L/2+4,-11,8,3); }
     else if(type==="ferry"){ g.fillStyle="#F4F0E6"; g.fillRect(-12,-10,22,12); g.fillStyle="#3A4E60"; for(let x=-10;x<8;x+=5) g.fillRect(x,-7,3.5,3); g.fillStyle="#C49A3C"; g.fillRect(-4,-15,4,5); }
     else if(type==="sail"){ g.fillStyle="#FFFFFF"; g.beginPath(); g.moveTo(0,-18); g.lineTo(8,-2); g.lineTo(0,-2); g.fill(); g.stroke(); g.fillStyle="#E8E0D0"; g.beginPath(); g.moveTo(-1,-14); g.lineTo(-7,-2); g.lineTo(-1,-2); g.fill(); }
+    else if(type==="patrol"){ g.fillStyle="#F4F4F4"; g.fillRect(-4,-7,7,7); g.fillStyle="#3C82FF"; g.fillRect(-2,-9,3,2); }
     else { g.fillStyle="#3A4E60"; g.fillRect(-2,-5,5,4); }
   } else {
     const sg=dir===2?1:-1, Lv=L*0.9;
@@ -3590,6 +3823,7 @@ function paintBoat(g,cx,cy,type,dir,s){
     if(type==="cargo"){ const C=["#A8452F","#2F6FA8","#C49A3C","#3E7A5C"]; for(let i=0;i<5;i++){ g.fillStyle=C[i%4]; g.fillRect(-6,-sg*2+(i-2.5)*7.5*1+ (sg>0?4:-2),12,6.5);} g.fillStyle="#F4F0E6"; g.fillRect(-7,-sg*(Lv/2-9)-8,14,11); }
     else if(type==="ferry"){ g.fillStyle="#F4F0E6"; g.fillRect(-4.5,-12,9,20); g.fillStyle="#3A4E60"; g.fillRect(-3.5,3,7,3); }
     else if(type==="sail"){ g.fillStyle="#FFFFFF"; g.strokeStyle="rgba(0,0,0,0.4)"; g.beginPath(); g.moveTo(0,-18); g.lineTo(6,-1); g.lineTo(-5,-1); g.fill(); g.stroke(); }
+    else if(type==="patrol"){ g.fillStyle="#F4F4F4"; g.fillRect(-2.5,-5,5,8); g.fillStyle="#3C82FF"; g.fillRect(-1.5,-3,3,2); }
     else { g.fillStyle="#3A4E60"; g.fillRect(-2.5,-4,5,4); }
   }
   g.restore();
@@ -3605,9 +3839,9 @@ function newBoat(type,t){ const [x,y]=bpos(t); const b={id:bSeq++,type,t,x,y,pat
 function boatGo(b,to){ const p=waterPath(b.t,to); b.path=p||[]; b.pi=0; if(!b.path.length) b.wait=2; }
 function syncBoats(){
   for(let i=boats.length-1;i>=0;i--){ const b=boats[i];
-    if(!isNav(b.t)||(b.type==="cargo"&&!WORLD.ports.some(p=>p.i===b.port))||(b.type==="ferry"&&!WORLD.ferries.some(f=>f.id===b.route&&f.path.join()===b.sig))) boats.splice(i,1); }
+    if(!isNav(b.t)||(b.type==="cargo"&&!WORLD.ports.some(p=>p.i===b.port))||(b.type==="ferry"&&!WORLD.ferries.some(f=>f.freq&&f.id===b.route&&f.path.join()===b.sig))) boats.splice(i,1); }
   for(const p of WORLD.ports) for(let k=boats.filter(b=>b.port===p.i).length;k<2;k++){ const b=newBoat("cargo",k?p.far:p.w); b.port=p.i; b.home=p.w; b.far=p.far; b.out=!k; boatGo(b,b.out?b.far:b.home); }
-  for(const f of WORLD.ferries) if(!boats.some(b=>b.route===f.id)){ const b=newBoat("ferry",f.path[0]); b.route=f.id; b.sig=f.path.join(); b.line=f.path; b.riders=Math.round(f.riders); b.path=f.path.slice(1); }
+  for(const f of WORLD.ferries) if(f.freq&&!boats.some(b=>b.route===f.id)){ const b=newBoat("ferry",f.path[0]); b.route=f.id; b.sig=f.path.join(); b.line=f.path; b.speed=40*f.freq; b.riders=Math.round(f.riders); b.path=f.path.slice(1); }
   const want=WORLD.water.length?Math.min(MAX_BOATS-8,3+WORLD.piers.length*2+Math.min(6,Math.floor(WORLD.water.length/150))):0;
   let n=boats.filter(b=>b.type==="sail"||b.type==="motor").length;
   while(n<want){ const p=n%2?pickOne(WORLD.piers):null; const b=newBoat(n%2?"motor":"sail",p?p.w:pickOne(WORLD.water)); pleasureTrip(b); n++; }
@@ -3682,6 +3916,136 @@ function drawSparkles(){ const now=performance.now();
     for(let q=0;q<9;q++){ const a=q*0.7+t*2, x=cx+Math.cos(a)*(22+t*14), y=cy-((q*17)%90)-t*40, r=4+3*Math.sin(t*12+q);
       ctx.beginPath(); ctx.moveTo(x,y-r*1.6); ctx.lineTo(x+r*0.4,y-r*0.4); ctx.lineTo(x+r*1.6,y); ctx.lineTo(x+r*0.4,y+r*0.4); ctx.lineTo(x,y+r*1.6); ctx.lineTo(x-r*0.4,y+r*0.4); ctx.lineTo(x-r*1.6,y); ctx.lineTo(x-r*0.4,y-r*0.4); ctx.closePath(); ctx.fill(); ctx.stroke(); }
     ctx.restore(); } }
+
+
+// ---------------------------------------------------------------- v3.3 art and service vehicles
+const V33_STYLES=["dispatch911","works_yard","animal_shelter"];
+function drawV33(g,o,style){
+  if(style==="dispatch911"){ const w="#C9CED2";
+    o.shadow(8,20,52,50,18); o.box(8,20,52,50,0,18,w); o.flat(8,20,52,50,18); o.wins(10,50,20,1,13,1,10); o.swins(52,20,50,2,16,1); o.door(30,20,"#1B2A41",9);
+    o.fr(8,52,13,17,20,"#B8322A"); const [x,y]=o.P(30,20,13.6); g.fillStyle="#fff"; g.font="bold 5px sans-serif"; g.textAlign="center"; g.fillText("911",x,y);
+    o.line([42,40,20],[42,40,46],"#555",1.4); for(let z=26;z<44;z+=6) o.line([39,40,z],[45,40,z],"#555",0.8); const [a,b]=o.P(42,40,47); g.fillStyle="#E0402F"; g.beginPath(); g.arc(a,b,1.8,0,7); g.fill(); return true; }
+  if(style==="works_yard"){ const w="#A9A49A";
+    o.shadow(6,22,54,52,15); o.box(6,22,54,52,0,15,w); o.gable(6,22,54,52,15,7,"#5A5F66",w);
+    for(const x of [10,32]){ o.fr(x,x+18,0,11,22,"#E08A1E","#6A4A20"); for(let z=3;z<11;z+=3) o.line([x,22,z],[x+18,22,z],"#B86A14",0.5); }
+    o.cone(50,8,0,8,8,"#E8E4DA"); return true; }
+  if(style==="animal_shelter"){ const w="#D9C29A";
+    o.shadow(10,24,50,50,13); o.box(10,24,50,50,0,13,w); o.hip(10,24,50,50,13,9,"#7A5C3E"); o.wins(12,48,24,2,12,1,12); o.door(30,24,"#7A5C3E",9);
+    const [x,y]=o.P(30,24,16); g.fillStyle="#F4EFE6"; g.beginPath(); g.arc(x,y,2.4,0,7); g.fill(); for(const d of [-2.6,0,2.6]){ g.beginPath(); g.arc(x+d,y-3.4,1.1,0,7); g.fill(); }
+    for(let k=8;k<=52;k+=6) o.line([k,8,0],[k,8,5],"#F4EFE6",0.9); o.line([8,8,4],[52,8,4],"#F4EFE6",0.8); return true; }
+  return false;
+}
+const SVC_VEH={firetruck:{L:28,c:"#C0281E",a:"#F2F2F2",siren:1},ambulance:{L:22,c:"#F4F4F0",a:"#D0302A",siren:1},plow:{L:24,c:"#E07A1E",a:"#3A3E48"},sweeper:{L:20,c:"#E8E4D8",a:"#3E8A4C"},utility:{L:21,c:"#F0F0EA",a:"#3E7FB0"},animal:{L:19,c:"#C9B48A",a:"#5A4428"}};
+function paintSvc(g,cx,cy,type,dir){
+  const V=SVC_VEH[type], L=V.L, Wd=10, ol="rgba(20,20,25,0.65)", glass="#3A4E60";
+  const rr=(x,y,w,h,f,s)=>{ g.beginPath(); if(g.roundRect) g.roundRect(x,y,w,h,1.5); else g.rect(x,y,w,h); g.fillStyle=f; g.fill(); if(s){g.strokeStyle=s;g.lineWidth=0.6;g.stroke();} };
+  if(dir===1||dir===3){ const x0=cx-L/2, yb=cy+3;
+    g.fillStyle="rgba(15,15,15,0.3)"; g.beginPath(); g.ellipse(cx+1.5,yb+0.5,L/2+1.5,3,0,0,6.3); g.fill();
+    g.save(); g.translate(cx,0); g.scale(dir===1?1:-1,1); g.translate(-cx,0);
+    rr(x0,yb-12,L-6,12,V.c,ol); rr(x0+L-8,yb-9,8,9,V.c,ol); g.fillStyle=glass; g.fillRect(x0+L-5,yb-8,4,3.5);
+    g.fillStyle=V.a; g.fillRect(x0+1,yb-5,L-2,2);
+    if(type==="firetruck"){ g.fillStyle="#D8D8D8"; g.fillRect(x0-1,yb-14.5,L-8,2.5); g.fillStyle="#777"; for(let x=x0+1;x<x0+L-10;x+=3) g.fillRect(x,yb-14,1.2,1.5); }
+    if(type==="ambulance"){ g.fillStyle=V.a; g.fillRect(x0+6,yb-11,2,6); g.fillRect(x0+4,yb-9,6,2); }
+    if(type==="plow"){ g.fillStyle="#F2C230"; g.beginPath(); g.moveTo(x0+L,yb-7); g.lineTo(x0+L+4,yb-6); g.lineTo(x0+L+3,yb+1); g.lineTo(x0+L,yb+1); g.fill(); g.stroke(); }
+    if(type==="utility"){ g.strokeStyle="#C8C8C8"; g.lineWidth=2; g.beginPath(); g.moveTo(x0+3,yb-12); g.lineTo(x0+12,yb-16); g.lineTo(x0+16,yb-13); g.stroke(); }
+    if(type==="sweeper"){ g.fillStyle="#555"; g.fillRect(x0+L-3,yb-1,5,2); }
+    if(type==="animal"){ g.fillStyle=V.a; g.fillRect(x0+4,yb-10,6,3); }
+    g.fillStyle=V.siren?"#FF3B30":"#FFB020"; g.fillRect(x0+L-7,yb-11,3,2);
+    g.fillStyle="#1E1F22"; for(const wx of [x0+L*0.22,x0+L*0.78]){ g.beginPath(); g.arc(wx,yb,2.3,0,6.3); g.fill(); }
+    g.restore();
+  } else { const Lv=L*0.85, x0=cx-Wd/2, y0=cy-Lv/2, top=y0-4;
+    rr(x0+1.5,y0+2,Wd,Lv,"rgba(15,15,15,0.3)"); rr(x0,top,Wd,Lv+4,shade(V.c,-0.15),ol); rr(x0+0.5,top,Wd-1,Lv-0.5,V.c);
+    g.fillStyle=V.a; g.fillRect(cx-1,top+2,2,Lv-5);
+    if(type==="firetruck"){ g.fillStyle="#D8D8D8"; g.fillRect(cx-2.5,top+1,1.5,Lv-4); g.fillRect(cx+1,top+1,1.5,Lv-4); }
+    if(type==="plow"){ g.fillStyle="#F2C230"; g.fillRect(x0-3,dir===0?top-3:y0+Lv,Wd+6,3); }
+    g.fillStyle=glass; g.fillRect(x0+1,y0+Lv-3.5,Wd-2,2.5);
+    g.fillStyle=V.siren?"#FF3B30":"#FFB020"; g.fillRect(cx-3,dir===0?top+1:top+Lv-4,6,2); }
+}
+const plowed=new Set(); let medCalls=[], medClock=8, medAnswered=0, medSeq=1;
+function resetServices(){ plowed.clear(); medCalls=[]; medClock=8; medAnswered=0; for(const f of svc().fires) f.truck=0; }
+const SVC_ROLE={firetruck:"fire",ambulance:"ems",plow:"plow",sweeper:"plow",utility:"utility",animal:"animal"};
+function svcBase(k){ const L=(SITES[k]||[]).filter(s=>s.acc>=0); if(L.length) return pickOne(L).acc; return pickOne(PLACES.streets&&PLACES.streets.length?PLACES.streets:PLACES.roads); }
+function svcGo(v,to){ v.pi=0; v.path.length=0; if(to===null||to===undefined||to<0) return false; if(to===v.t) return true; if(!drivePath(v.t,to,v.path)){ v.path.length=0; return false; } return true; }
+function syncServices(){
+  const snowy=svc().snow>0||isWinter(S.month);
+  const want={firetruck:Math.min(4,staffN("fire")),ambulance:Math.min(4,staffN("ems")),plow:snowy?Math.min(6,staffN("plow")):0,sweeper:snowy?0:Math.min(4,staffN("plow")),utility:Math.min(4,staffN("utility")),animal:Math.min(3,staffN("animal"))};
+  for(const t in want){ let n=vehicles.filter(v=>v.type===t).length;
+    while(n<want[t]){ const b=svcBase(SVC_ROLE[t]); if(b===null) break; const v=getV(t); v.col=SVC_VEH[t].c; v.base=b; v.job=0; v.leg="idle"; v.speed=SVC_VEH[t].siren?95:45; putV(v,b,1); v.hidden=!!SVC_VEH[t].siren; v.wait=n*1.2+Math.random()*0.3; n++; }
+    for(let i=vehicles.length-1;i>=0&&n>want[t];i--) if(vehicles[i].type===t&&!vehicles[i].job){ dropV(i); n--; } }
+  for(const f of svc().fires) if(f.truck&&!vehicles.some(v=>v.id===f.truck)) f.truck=0;
+  let h=boats.filter(b=>b.type==="patrol").length; const wh=Math.min(4,staffN("harbor"));
+  while(h<wh&&SITES.harbor&&SITES.harbor.length){ const b=newBoat("patrol",pickOne(SITES.harbor).w); b.speed=50; pleasureTrip(b); h++; }
+  for(let i=boats.length-1;i>=0&&h>wh;i--) if(boats[i].type==="patrol"){ boats.splice(i,1); h--; }
+}
+function medCall(i){
+  if(i===undefined){ const p=pickOne(PLACES.homes); if(!p) return null; i=p.i; }
+  i=anchorOf(i); const acc=accessRoad(i%GRID,(i/GRID)|0,sizeOf(S.tiles[i])); if(acc<0) return null;
+  const m={id:medSeq++,i,acc,t:0,truck:0}; medCalls.push(m); return m;
+}
+function assign(type,job){
+  let best=null,bd=1e9; for(const v of vehicles) if(v.type===type&&!v.job){ const d=dist(v.t,job.acc); if(d<bd){bd=d; best=v; } }
+  if(!best||job.acc<0||!svcGo(best,job.acc)) return false;
+  best.job=job.id; best.leg="go"; best.wait=0; best.hidden=false; job.truck=best.id; if(best.path.length) best.dir=dirOf(best.t,best.path[0]); return true;
+}
+function updateServices(dt){
+  const v=svc(), E=S.stats.svc.fx;
+  for(const f of v.fires.slice()){
+    const c=S.tiles[f.i]; if(!burnable(c)){ v.fires=v.fires.filter(q=>q!==f); continue; }
+    f.t+=dt; if(!f.truck&&staffN("fire")) assign("firetruck",f);
+    if(!f.truck){ c.dmg=Math.min(90,(c.dmg||0)+dt*0.8);
+      if(!f.spread&&!f.tried&&f.t>5){ f.tried=1; spreadFire(f); }
+      if(f.t>12) endFire(f,false); }
+  }
+  if(staffN("ems")){ medClock-=dt; if(medClock<=0){ medClock=14+Math.random()*10; if(medCalls.length<3) medCall(); } }
+  for(const m of medCalls.slice()){ m.t+=dt; if(!m.truck) assign("ambulance",m); if(!m.truck&&m.t>15) medCalls=medCalls.filter(q=>q!==m); }
+  // Each plow clears snow as it drives.
+  if(v.snow>0&&staffN("plow")){ const before=v.snow; v.snow=Math.max(0,v.snow-dt*0.06*S.stats.svc.roles.plow.cov);
+    if(v.snow===0||Math.floor(before*5)!==Math.floor(v.snow*5)) recompute(false); }
+}
+// Called when a service vehicle reaches the end of its path.
+function svcArrive(v){
+  const E=S.stats.svc.fx;
+  if(SVC_VEH[v.type].siren){
+    if(v.leg==="go"){ v.leg="work"; v.wait=2.5/E.resp; return; }
+    if(v.leg==="work"){
+      if(v.type==="firetruck"){ const f=svc().fires.find(f=>f.id===v.job); if(f) endFire(f,true); }
+      else { medCalls=medCalls.filter(m=>m.id!==v.job); medAnswered++; }
+      v.job=0; v.leg="back"; if(S.tiles[v.base].k!==K.ROAD) v.base=v.t; svcGo(v,v.base); return; }
+    v.leg="idle"; v.hidden=true; v.wait=0.5; return;
+  }
+  let to=null; const R=PLACES.roads;
+  if(v.type==="plow"&&svc().snow>0){ for(let k=0;k<12;k++){ const r=pickOne(R); if(!plowed.has(r)&&dist(r,v.t)<16){ to=r; break; } } }
+  for(let k=0;k<8&&to===null;k++){ const r=pickOne(R); if(r!==null&&dist(r,v.t)>3&&dist(r,v.t)<18) to=r; }
+  if(to===null) to=pickOne(R);
+  if(!svcGo(v,to)||!v.path.length) v.wait=1;
+}
+function svcStep(v){ if(v.type==="plow"&&svc().snow>0){ plowed.add(v.t); const x=v.t%GRID,y=(v.t/GRID)|0; for(const [a,b] of DIRS) if(isRoad(x+a,y+b)) plowed.add(idx(x+a,y+b)); } }
+function drawSnow(x0,x1,y0,y1){
+  const s=svc().snow; if(s<=0) return;
+  ctx.fillStyle="rgba(240,246,252,0.28)"; ctx.fillRect(x0*TS,y0*TS,(x1-x0+1)*TS,(y1-y0+1)*TS);
+  ctx.fillStyle="rgba(255,255,255,"+(0.35+0.45*s).toFixed(2)+")";
+  for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++){ const i=y*GRID+x; if(S.tiles[i].k===K.ROAD&&!plowed.has(i)){ const X=x*TS,Y=y*TS; ctx.fillRect(X+16,Y+16,32,32);
+    if(isRoad(x-1,y)) ctx.fillRect(X,Y+16,16,32); if(isRoad(x+1,y)) ctx.fillRect(X+48,Y+16,16,32); if(isRoad(x,y-1)) ctx.fillRect(X+16,Y,32,16); if(isRoad(x,y+1)) ctx.fillRect(X+16,Y+48,32,16); } }
+}
+function drawIncidents(){
+  const now=performance.now()/1000, k=cam.z<1?0.5/cam.z+0.5:1;
+  for(const f of svc().fires){ const n=sizeOf(S.tiles[f.i]), x=(f.i%GRID+n/2)*TS, y=(((f.i/GRID)|0)+n)*TS-22;
+    const tv=f.truck&&vehicles.find(q=>q.id===f.truck&&q.leg==="work");
+    if(tv){ ctx.strokeStyle="rgba(150,215,255,0.9)"; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(tv.x,tv.y-12); ctx.quadraticCurveTo((tv.x+x)/2,Math.min(tv.y,y)-40,x,y-8); ctx.stroke(); }
+    ctx.save(); ctx.translate(x,y); ctx.scale(k,k);
+    for(let q=0;q<4;q++){ const t=(now*0.6+q/4)%1; ctx.fillStyle="rgba(60,60,60,"+(0.5*(1-t))+")"; ctx.beginPath(); ctx.arc(t*14,-30-t*40,7+t*10,0,7); ctx.fill(); }
+    for(const [dx,h,c] of [[-9,24,"#E8541E"],[9,26,"#E8541E"],[0,36,"#F08A1E"],[0,20,"#FFD84A"]]){ const w=Math.sin(now*11+dx)*4; ctx.fillStyle=c; ctx.beginPath(); ctx.moveTo(dx-9,0); ctx.quadraticCurveTo(dx-10,-h*0.5,dx+w,-h-w); ctx.quadraticCurveTo(dx+10,-h*0.5,dx+9,0); ctx.closePath(); ctx.fill(); }
+    ctx.restore(); }
+  for(const m of medCalls){ const x=(m.i%GRID+0.5)*TS, y=((m.i/GRID)|0)*TS+6+Math.sin(now*5)*2; ctx.save(); ctx.translate(x,y); ctx.scale(k,k);
+    ctx.fillStyle="#fff"; ctx.strokeStyle="#D0302A"; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(0,0,11,0,7); ctx.fill(); ctx.stroke(); ctx.fillStyle="#D0302A"; ctx.fillRect(-2.5,-7,5,14); ctx.fillRect(-7,-2.5,14,5); ctx.restore(); }
+}
+function drawSiren(v){ if(!v.job) return; const on=((performance.now()/180)|0)%2; ctx.fillStyle=on?"rgba(255,40,40,0.9)":"rgba(60,130,255,0.9)"; ctx.beginPath(); ctx.arc(v.x+(on?-3:3),v.y-10,3.5,0,7); ctx.fill(); }
+// Where walking staff spend their time.
+function staffSpot(k){
+  if(k==="traffic") return pickOne(SITES.junctions||[]);
+  const L=(SITES[k]||[]).filter(s=>s.acc>=0); if(L.length&&NEW_STAFF[k]){ const s=pickOne(L); if(k==="ranger"||k==="lifeguard"||Math.random()<0.7) return s.acc; }
+  return null;
+}
 
 
 // ---------------------------------------------------------------- UI: top bar and meters
@@ -3790,7 +4154,7 @@ function refreshInfo(live){
   const el=$("#tileinfo"); let h;
   if (selWalker){
     const w=selWalker, j=jobOf(w);
-    if (w.staff) h="<div id='citizenCard'><h2>"+esc(w.name)+"</h2><div class='sub'>"+j.title+(w.tend?": "+w.task.toLowerCase()+" at the "+tileName(S.tiles[w.dest.i]).toLowerCase():w.staff==="grounds"?" heading to a park":" on patrol")+"</div><table>"+row("Age",w.age)+row("Wage",fmtFull(j.wage)+"/yr")+"</table><p class='muted'>"+STAFF[w.staff].desc+"</p><div class='btnrow'><button class='btn' data-open='staff'>Manage staff</button></div></div>";
+    if (w.staff) h="<div id='citizenCard'><h2>"+esc(w.name)+"</h2><div class='sub'>"+j.title+(w.tend?": "+w.task.toLowerCase()+" at the "+tileName(S.tiles[w.dest.i]).toLowerCase():w.staff==="grounds"?" heading to a park":NEW_STAFF[w.staff]?" on duty":" on patrol")+"</div><table>"+row("Age",w.age)+row("Wage",fmtFull(j.wage)+"/yr")+"</table><p class='muted'>"+STAFF[w.staff].desc+"</p><div class='btnrow'><button class='btn' data-open='staff'>Manage staff</button></div></div>";
     else {
       const going=w.dest?({home:"Going home",work:"Going to work",shop:"Going shopping",fun:"Heading out for leisure",bus:"Walking to the bus stop"}[w.kind]||"Walking"):"Walking";
       h="<div id='citizenCard'><h2>"+esc(w.name)+"</h2><div class='sub'>"+going+"</div><table>"+row("Age",w.age)+row("Job",esc(j.title))+row("Wage",j.wage?fmtFull(j.wage)+"/yr":"None")+row("Home",streetName(w.home.i))+row("Happiness",happyOf(w)+" / 100")+row("Gets around",ownsCar(w)?"Car, "+fmtFull(carCostOf(w))+"/mo":"City bus")+"</table><h3 style='margin-top:10px'>Thoughts</h3><ul class='thoughts'>"+thoughtsOf(w).map(t=>"<li class='"+(t[1]<0?"neg":"")+"'>"+esc(t[0])+"</li>").join("")+"</ul><div class='btnrow'><button class='btn ghost' id='nextCit'>Next citizen</button><button class='btn ghost' data-open='happy'>Town happiness</button></div></div>";
@@ -3824,7 +4188,7 @@ function refreshInfo(live){
 
 
 // ---------------------------------------------------------------- toolbar
-const BUILD_CATS=[{id:"roads",name:"Roads",items:["road","res","com","ind","bulldoze","highway","ramp"]},{id:"transit",name:"Transit",items:["busstation","busstop","b_auto_repair","b_tire_shop","b_gas_station"]},{id:"waterfront",name:"Water",items:["dock","marina","port"]},{id:"towers",name:"Towers",items:BIZ_LIST.filter(isLandmark).map(b=>b.id).concat("stadium")},{id:"schools",name:"Schools",items:SCHOOL_IDS.slice()},{id:"civic",name:"Civic",items:["police","fire","court","water","parksdept"]},{id:"parks",name:"Parks",items:["parksdept"].concat(Object.keys(AMENITIES))}]
+const BUILD_CATS=[{id:"roads",name:"Roads",items:["road","res","com","ind","bulldoze","highway","ramp"]},{id:"transit",name:"Transit",items:["busstation","busstop","b_auto_repair","b_tire_shop","b_gas_station"]},{id:"waterfront",name:"Water",items:["dock","marina","port"]},{id:"towers",name:"Towers",items:BIZ_LIST.filter(isLandmark).map(b=>b.id).concat("stadium")},{id:"schools",name:"Schools",items:SCHOOL_IDS.slice()},{id:"civic",name:"Civic",items:["police","fire","court","water","parksdept","dispatch","worksyard","shelter"]},{id:"parks",name:"Parks",items:["parksdept"].concat(Object.keys(AMENITIES))}]
   .concat(BIZ_CATS.map(c=>({id:c.id,name:c.name,items:BIZ_LIST.filter(b=>b.cat===c.id).map(b=>b.id)})));
 let buildCat="roads", showLocked=false;
 function toolInfo(id){
@@ -3882,7 +4246,7 @@ function townHint(id){ const d=CIVIC[id]; const wh=worldHint(id); if(wh) return 
   if(AUTO_SHOPS[id]) return " | Serves cars within "+AUTO_SHOPS[id].radius+" tiles";
   return ""; }
 function townRows(c,a){ return worldRows(c,a)+townRows0(c,a); }
-function townNote(c,a){ return worldNote(c,a)+townNote0(c,a); }
+function townNote(c,a){ return staffNote(c,a)+worldNote(c,a)+townNote0(c,a); }
 function townRows0(c,a){
   const tr=S.stats.traffic;
   if(c.stop){ const rs=TOWN.routes.filter(r=>r.stops.includes(a)); return row("Routes",rs.length?rs.map(r=>r.n).join(", "):"None yet")+row("Walking reach",STOP_REACH+" tiles")+row("Upkeep",fmtFull(STOP_UPKEEP)+"/mo"); }
@@ -3940,7 +4304,7 @@ function transitHTML(){
   if(routePick){ h+="<p><b>Choose stops for the new route</b></p><div class='filters'>"+TOWN.stops.map((s,k)=>"<button class='btn "+(routePick.includes(s)?"on":"ghost")+"' data-rpick='"+s+"'>Stop "+(k+1)+": "+streetName(s)+"</button>").join("")+"</div><div class='btnrow'><button class='btn' id='routeSave'>Create route</button><button class='btn ghost' id='routeCancel'>Cancel</button></div>"; }
   else h+="<div class='btnrow'><button class='btn' data-build='busstation'>Build station</button><button class='btn' data-build='busstop'>Place stops</button>"+(TOWN.stations.length&&tr.stops?"<button class='btn ghost' id='routeNew'>New route</button><button class='btn ghost' id='routeAuto'>Auto-route all</button>":"")+"</div>";
   h+="<p class='muted'>"+(S.transit.auto?"New stops join routes automatically.":"Custom routes are in use. New stops wait until you add them.")+" Riders leave cars at home, which cuts traffic and commute times.</p><div class='btnrow'><button class='btn "+(showRoutes?"on":"ghost")+"' id='routeShow' aria-pressed='"+showRoutes+"'>"+(showRoutes?"Hide":"Show")+" routes on map</button></div></div>";
-  h+="<div><div>"+sliderRow("fee_fare",d.name,S.fees.fare,d.min,d.max,d.step,feeFmt("fare",S.fees.fare),d.desc+" Fair level up to "+feeFmt("fare",d.soft)+", constitutional cap "+feeFmt("fare",d.cap)+".")+"</div><div class='card'><h3>Transit budget</h3><table>"+row("Fares",fmtFull(st.rev.fares)+"/mo")+row("Upkeep",fmtFull(st.exp.transit)+"/mo")+row("Each route",fmtFull(ROUTE_UPKEEP)+"/mo")+row("Each stop",fmtFull(STOP_UPKEEP)+"/mo")+"</table></div></div></div>";
+  h+="<div><div>"+sliderRow("fee_fare",d.name,S.fees.fare,d.min,d.max,d.step,feeFmt("fare",S.fees.fare),d.desc+" Fair level up to "+feeFmt("fare",d.soft)+", constitutional cap "+feeFmt("fare",d.cap)+".")+"</div><div class='card'><h3>Transit budget</h3><table>"+row("Fares",fmtFull(st.rev.fares)+"/mo")+row("Upkeep",fmtFull(st.exp.transit)+"/mo")+row("Each route",fmtFull(ROUTE_UPKEEP+STAFF.driver.wage)+"/mo with driver")+row("Each stop",fmtFull(STOP_UPKEEP)+"/mo")+"</table></div></div></div>";
   h+=ferryHTML();
   h+="<div class='grid2'><div class='card'><h3>Car services</h3><table>"+row("Cars near a mechanic",fmtPct(tr.mech,0),tr.mech<0.7?"neg":"")+row("Cars near a tire shop",fmtPct(tr.tire,0))+row("Cars near a gas station",fmtPct(tr.gas,0),tr.gas<0.7?"neg":"")+row("Average car wear",Math.round(tr.wear)+"%")+"</table><div class='btnrow'><button class='btn ghost' data-build='b_auto_repair'>Add mechanic</button></div></div>";
   h+="<div class='card'><h3>Schools</h3><table>"+SCHOOL_IDS.map(k=>{const L=tr.schools[k];return row(CIVIC[k].name+" ("+L.count+")",num(L.served)+" of "+num(L.kids)+" served");}).join("")+row("Education level",Math.round(S.edu)+" (heading to "+Math.round(tr.eduTarget)+")")+row("Income effect",((S.edu-50)>=0?"+":"")+(Math.max(-15,S.edu-50)*0.2).toFixed(1)+"%")+"</table><p class='muted'>School buses run in the morning and afternoon. Right now: "+({morning:"morning pickup",afternoon:"afternoon drop-off",midday:"buses parked"})[dayPhase()]+".</p><div class='btnrow'><button class='btn ghost' data-build='middle'>Build middle school</button><button class='btn ghost' data-build='high'>Build high school</button></div></div></div>";
@@ -3966,9 +4330,9 @@ function mapKeyHTML(){
   h+=BIZ_CATS.map(c=>it(keyImg("b"+c.id,g=>drawBadge(g,24,24,c.icon,c.color,15)),c.long,"Business in this category.")).join("");
   h+="</div><h3>Zones</h3><div class='kgrid'>"+it(sw("z4",ZONE_COL[4],"#fff",1),"Home zone","Vacant lot waiting for homes.")+it(sw("z5",ZONE_COL[5],"#fff",1),"Shop zone","Vacant lot waiting for shops.")+it(sw("z6",ZONE_COL[6],"#fff",1),"Industry zone","Vacant lot waiting for industry.")+it(sw("lot","rgba(207,199,182,0.7)","rgba(0,0,0,0)"),"Large lot","Paved ground under a multi-tile building.")+"</div>";
   h+="<h3>People and vehicles</h3><div class='kgrid'>"+it(person("cit",{shirt:SHIRTS[0],skin:SKIN[0]}),"Citizen","Walking between home, work, shops, and bus stops. Tap to read their thoughts.");
-  h+=Object.keys(STAFF).map(k=>it(person("s"+k,{shirt:STAFF[k].color,skin:SKIN[1],staff:k}),STAFF[k].one,STAFF[k].desc)).join("");
+  h+=Object.keys(STAFF).filter(k=>!STAFF[k].veh).map(k=>it(person("s"+k,{shirt:STAFF[k].color,skin:SKIN[1],staff:k}),STAFF[k].one,STAFF[k].desc)).join("");
   h+=it(veh("car",CAR_COLS[0]),"Car","A resident driving to work, shops, or venues.")+it(veh("bus",ROUTE_COLS[0]),"City bus","One bus runs each route, in the route's color.")+it(veh("school","#F0B21E"),"School bus","Runs between a school and nearby homes in the morning and afternoon.");
-  h+=it(thumb(sprite("bus_stop","bus_stop"),"bus_stop"),"Bus stop","Citizens within "+STOP_REACH+" tiles walk here to ride.")+it(keyImg("route",g=>{g.fillStyle="#55585C";g.fillRect(4,12,40,24);g.fillStyle=ROUTE_COLS[0];g.fillRect(4,21,40,6);}),"Bus route","Colored line along the roads a route uses.")+"</div>"+worldKey(it,veh);
+  h+=it(thumb(sprite("bus_stop","bus_stop"),"bus_stop"),"Bus stop","Citizens within "+STOP_REACH+" tiles walk here to ride.")+it(keyImg("route",g=>{g.fillStyle="#55585C";g.fillRect(4,12,40,24);g.fillStyle=ROUTE_COLS[0];g.fillRect(4,21,40,6);}),"Bus route","Colored line along the roads a route uses.")+"</div>"+worldKey(it,veh)+staffKey(it,veh,person);
   return h;
 }
 function parksHTML(){
@@ -3984,7 +4348,7 @@ function parksHTML(){
   return h+"</div>";
 }
 function bindTown(name,range){
-  bindWorld(name,range);
+  bindWorld(name,range); bindStaff(name);
   if(name==="staff"){ range("fee_rec",v=>setFee("rec",v),v=>feeFmt("rec",v)); $$("[data-rec]").forEach(b=>b.onclick=()=>{ setRec(b.dataset.rec,!S.rec[b.dataset.rec]); refreshPanel(); }); $$("[data-build]").forEach(b=>b.onclick=()=>{ closePanel(); setTool(b.dataset.build); }); }
   if($("#repairAllBtn")){ $("#repairAllBtn").onclick=()=>askRepairAll(repairPct); $$("[data-rpct]").forEach(b=>b.onclick=()=>{repairPct=+b.dataset.rpct;refreshPanel();}); }
   if(name!=="transit") return;
@@ -4053,7 +4417,7 @@ function ferryHTML(){
   h+=WORLD.ferries.map(f=>"<div class='rrow'><span class='swatch' style='background:#2F6FA8'></span><span><b>Ferry "+f.id+"</b><br><span class='muted'>"+pierName(f.a)+" to "+pierName(f.b)+", "+num(f.riders)+" riders</span></span><button class='btn ghost' data-fview='"+f.id+"'>View</button><button class='btn ghost' data-fdel='"+f.id+"'>Remove</button></div>").join("");
   if(ferryPick) h+="<p><b>Choose two stops for the new ferry</b></p><div class='filters'>"+WORLD.piers.map(p=>"<button class='btn "+(ferryPick.includes(p.i)?"on":"ghost")+"' data-fpick='"+p.i+"'>"+pierName(p.i)+": "+streetName(p.i)+"</button>").join("")+"</div><div class='btnrow'><button class='btn' id='ferrySave'>Create ferry</button><button class='btn ghost' id='ferryCancel'>Cancel</button></div>";
   else h+="<div class='btnrow'><button class='btn' data-build='dock'>Build dock</button><button class='btn' data-build='marina'>Build marina</button>"+(WORLD.piers.length>1?"<button class='btn ghost' id='ferryNew'>New ferry</button><button class='btn ghost' id='ferryAuto'>Auto-route ferries</button>":"")+"</div>";
-  return h+"<p class='muted'>"+num(tr.ferryRiders||0)+" ferry riders a day. Ferries use the transit fare and cost "+fmtFull(FERRY_UPKEEP)+"/mo per route.</p></div>";
+  return h+"<p class='muted'>"+num(tr.ferryRiders||0)+" ferry riders a day. Ferries use the transit fare and cost "+fmtFull(FERRY_UPKEEP+STAFF.ferrycrew.wage)+"/mo per route with crew.</p></div>";
 }
 function landHTML(){
   const w=S.stats.world, st=S.stats, d=FEES.port, price=parcelPrice();
@@ -4173,9 +4537,10 @@ const FIXES=[
   ["An action was blocked","constitution","The city's charter limits what you can do. An amendment can add some powers."],
 ];
 function helpHTML(){
-  const tabs=[["map","Map Icons"],["ratings","Ratings"],["fix","How to Fix"]];
+  const tabs=[["map","Map Icons"],["ratings","Ratings"],["fix","How to Fix"],["staff","Departments"]];
   let h="<div class='filters' id='helpTabs' role='tablist'>"+tabs.map(([k,n])=>"<button role='tab' aria-selected='"+(k===helpTab)+"' class='btn "+(k===helpTab?"on":"ghost")+"' data-help='"+k+"'>"+n+"</button>").join("")+"</div>";
   if(helpTab==="map") return h+mapKeyHTML();
+  if(helpTab==="staff") return h+staffHelp();
   if(helpTab==="ratings") return h+"<p class='muted'>Tap any number in the top bar or any meter to learn more about it.</p><div class='grid2'>"+Object.keys(EXPLAIN).map(k=>"<div class='card'><h3>"+EXPLAIN[k].name+": "+shownVal(k)+" "+gradeTag(k)+"</h3><p class='muted'>"+EXPLAIN[k].what+" "+EXPLAIN[k].scale+"</p>"+bandsHTML(k)+"<div class='btnrow'><button class='btn ghost' data-explain='"+k+"'>More about "+EXPLAIN[k].name+"</button></div></div>").join("")+"</div>";
   return h+"<div class='grid2'>"+FIXES.map(([t,p,d])=>"<div class='card'><h3>"+t+"</h3><p class='muted'>"+d+"</p><div class='btnrow'><button class='btn ghost' data-open='"+p+"'>Open "+tabName(p)+"</button></div></div>").join("")+"</div>";
 }
@@ -4188,7 +4553,7 @@ const SETTINGS={tips:true,events:true};
 try{ Object.assign(SETTINGS,JSON.parse(localStorage.getItem(SET_KEY)||"{}")); }catch(e){}
 function setSetting(k,v){ SETTINGS[k]=!!v; try{ localStorage.setItem(SET_KEY,JSON.stringify(SETTINGS)); }catch(e){} if(!SETTINGS.tips) $("#firstTip").classList.remove("show"); }
 const NOTES=[]; let unread=0, lastTip="", lastCtl=null;
-const EVENT_RE=/Storm|Factory|Crime wave|Court|struck down|Debt ceiling|Award|Research complete|milestone/;
+const EVENT_RE=/Storm|Factory|Crime wave|Court|struck down|Debt ceiling|Award|Research complete|milestone|Fire reported|Snowstorm|Utility outage/;
 const TIP_RE=/fair level|Bus stop placed|Nothing to repair|Tip/i;
 function logNote(title,text,kind){ NOTES.unshift({m:S?S.month:0,title,text,kind:kind||"info"}); if(NOTES.length>60) NOTES.length=60; if(openPanel!=="notes") unread++; renderBell(); }
 function renderBell(){ const b=$("#bellCount"); b.textContent=unread>9?"9+":unread; b.hidden=!unread; $("#btnBell").setAttribute("aria-label","Notifications, "+unread+" unread"); }
@@ -4624,10 +4989,66 @@ function bindPanel(name){
   }
 }
 
+// ---------------------------------------------------------------- v3.3 staff interface
+let deptTab="all";
+const pct=v=>Math.round(v*100)+"%";
+function staffEffect(k){
+  const st=S.stats, V=st.svc, E=V.fx, r=V.roles[k], c=r.cov, L=svc().log, tr=st.traffic;
+  return {police:"Crime index "+Math.round(st.crime),crew:"Road condition "+Math.round(st.roadCondition)+"%",inspector:"Building condition "+Math.round(st.bldgCondition)+"%",sanitation:"Cleanliness "+Math.round(S.clean)+"%",
+    fire:"Insurance $"+E.insurance+"/mo, "+L.out+" fires put out, "+L.burned+" burned",ems:"Health care +"+(5*E.ems).toFixed(1)+", "+L.answered+" calls answered",
+    dispatch:"Response "+pct(E.resp-1)+" faster",traffic:"Congestion cut "+pct(0.3*c),plow:E.snow>0?"Snow on roads "+pct(E.snow):isWinter(S.month)?"Winter: roads clear":"Sweeping streets",
+    utility:"Outage risk "+(E.outageRisk*100).toFixed(1)+"% a month",ranger:"Safety +"+(2*c).toFixed(1)+", tourism +"+(4*c).toFixed(1),lifeguard:"Safety +"+(2*c).toFixed(1)+", tourism +"+(4*c).toFixed(1),
+    teacher:"Seats "+pct(SITES.teachMul)+", education +"+(10*c).toFixed(0),librarian:"Education +"+(6*c).toFixed(0)+", happiness +"+(1.5*c).toFixed(1),
+    driver:TOWN.routes.filter(q=>q.freq).length+" of "+TOWN.routes.length+" routes running",ferrycrew:WORLD.ferries.filter(q=>q.freq).length+" of "+WORLD.ferries.length+" ferries running",
+    harbor:"Port shipments +"+pct(WORLD.ports.length?0.2*c:0),code:E.codeOver>0?"Overused: Liberty -"+E.codeOver.toFixed(1):"Repairs +"+(3*c).toFixed(1)+" a month",animal:"Happiness +"+(1*c).toFixed(1)}[k]||"";
+}
+function staffRow(k){
+  const s=STAFF[k], r=S.stats.svc.roles[k];
+  const head="<div class='srow'><div class='lab'><b><span class='swatch' style='background:"+s.color+"'></span>"+s.name+"</b>";
+  if(!r.ok&&!r.n) return head+"<button class='btn ghost' data-build='"+s.build+"'>Build</button></div><div class='hint'>"+s.desc+" <b>Needs: "+s.home+".</b></div></div>";
+  return head+"<div class='stepper'><button data-staff='"+k+"' data-d='-1' aria-label='Release one'>&minus;</button><span class='val' id='staff_"+k+"'>"+r.n+"</span><button data-staff='"+k+"' data-d='1' aria-label='Hire one'>+</button></div></div><div class='hint'>"+s.desc+" "+fmtFull(s.wage)+"/mo each. "+Math.ceil(r.need)+" for full coverage ("+pct(r.cov)+"). <b>"+staffEffect(k)+"</b></div></div>";
+}
+function deptHTML(d){
+  const D=S.stats.svc.depts[d.id], a=svc().auto[d.id]||0;
+  let h="<section class='dept' id='dept_"+d.id+"'><div class='card'><div class='dhead'><h3>"+d.name+"</h3><button class='btn ghost' data-explain='d_"+d.id+"'>Rating "+D.score+" "+gradeTag("d_"+d.id)+"</button></div>";
+  h+="<div class='dstats'><span><b>"+D.heads+"</b> staff</span><span><b>"+fmtFull(D.cost)+"</b>/mo</span><span>Coverage <b>"+pct(D.cov)+"</b></span></div>";
+  h+="<div class='filters dauto'><span>Auto-staff:</span>"+[0,50,75,100].map(p=>"<button class='btn "+(a===p?"on":"ghost")+"' data-auto='"+d.id+"' data-p='"+p+"' aria-pressed='"+(a===p)+"'>"+(p?"Keep "+p+"%":"Off")+"</button>").join("")+"</div></div>";
+  h+="<div class='grid2'>"+d.roles.filter(k=>k!=="grounds").map(staffRow).join("")+"</div>";
+  if(d.id==="parks") h+=parksHTML();
+  if(d.id==="inspect") h+=repairAllHTML()+"<p class='muted'>Buildings below 45% condition show a yellow ! marker. You can also repair a single building from its info card.</p>";
+  return h+"</section>";
+}
+PANELS.staff=()=>{
+  const V=S.stats.svc;
+  return "<p class='muted'><b>"+V.heads+"</b> staff on payroll for <b>"+fmtFull(V.payroll)+"</b> per month. Tap a rating to see what it means. Changing a count by hand turns auto-staff off for that department.</p><div class='filters' id='deptTabs'>"+[["all","All"]].concat(DEPTS.map(d=>[d.id,d.name])).map(([k,n])=>"<button class='btn "+(deptTab===k?"on":"ghost")+"' data-dept='"+k+"'>"+n+"</button>").join("")+"</div>"+DEPTS.filter(d=>deptTab==="all"||d.id===deptTab).map(deptHTML).join("");
+};
+function bindStaff(name){ if(name!=="staff") return;
+  $$("[data-dept]").forEach(b=>b.onclick=()=>{ deptTab=b.dataset.dept; refreshPanel(); });
+  $$("[data-auto]").forEach(b=>b.onclick=()=>{ setAutoStaff(b.dataset.auto,+b.dataset.p); refreshPanel(); }); }
+for(const d of DEPTS) EXPLAIN["d_"+d.id]={name:d.name,panel:"staff",go:"Open Staff",scale:"0 to 100. Higher is better. Half is staffing coverage and half is results.",what:d.what,
+  val:()=>S.stats.svc.depts[d.id].score,
+  bands:[[80,"Excellent","g","this department is well staffed and doing its job."],[60,"Good","g","service is solid, with a few gaps."],[40,"Fair","a","service is stretched and more staff would help."],[0,"Poor","r","this department is short of staff or struggling."]],
+  f:()=>{ const D=S.stats.svc.depts[d.id], n=D.parts.length; return [["Staffing coverage",(D.cov-0.6)*50]].concat(D.parts.map(([t,x])=>[t,(x-0.6)*50/n])); },fix:d.fix};
+FIXES.push(["Fires are burning buildings","staff","Hire firefighters at a Fire Station. Dispatchers help them arrive sooner."],["Snow is slowing traffic","staff","Build a Public Works Yard and hire plow crews."],["Buses or ferries stopped","staff","Hire a driver or crew for every route."],["Utility outages","staff","Hire water and utility workers."]);
+function staffKey(it,veh,person){
+  let h="<h3>City services</h3><div class='kgrid'>"+it(veh("firetruck","#C0281E"),"Fire truck","Rushes to a burning building.")+it(veh("ambulance","#F4F4F0"),"Ambulance","Answers a medical call.")+it(veh("plow","#E07A1E"),"Snow plow","Clears snow from roads in winter.")+it(veh("sweeper","#E8E4D8"),"Street sweeper","The same crews sweep outside winter.")+it(veh("utility","#F0F0EA"),"Utility truck","Maintains water and power lines.")+it(veh("animal","#C9B48A"),"Animal control van","Picks up strays.")+it(keyImg("bpatrol",g=>{g.fillStyle="#5E8FA8";g.fillRect(0,0,48,48);paintBoat(g,24,27,"patrol",1,1.8);}),"Harbor patrol boat","Watches the waterfront.")
+   +it(keyImg("flame",g=>{g.fillStyle="#E8541E";g.beginPath();g.moveTo(12,40);g.quadraticCurveTo(10,22,24,6);g.quadraticCurveTo(38,22,36,40);g.fill();g.fillStyle="#FFD84A";g.beginPath();g.arc(24,33,6,0,7);g.fill();}),"Fire","A burning building. It spreads and takes damage unless firefighters arrive.")
+   +it(keyImg("med",g=>{g.fillStyle="#fff";g.strokeStyle="#D0302A";g.lineWidth=3;g.beginPath();g.arc(24,24,16,0,7);g.fill();g.stroke();g.fillStyle="#D0302A";g.fillRect(20.5,14,7,20);g.fillRect(14,20.5,20,7);}),"Medical call","An ambulance is on the way.")
+   +it(keyImg("snowk",g=>{g.fillStyle="#55585C";g.fillRect(4,4,40,40);g.fillStyle="#EEF3F8";g.fillRect(10,10,28,28);}),"Snow on roads","Winter snow slows traffic until plows clear it.")+"</div>";
+  return h;
+}
+function staffHelp(){ return "<p class='muted'>Each department in the Staff panel shows its head count, monthly cost, coverage, and a rating from 0 to 100. Auto-staff keeps coverage at the level you choose.</p><div class='grid2'>"+DEPTS.map(d=>"<div class='card'><h3>"+d.name+" "+gradeTag("d_"+d.id)+"</h3><p class='muted'>"+d.what+"</p><ul class='klist'>"+d.roles.map(k=>"<li><b>"+STAFF[k].name+":</b> "+STAFF[k].desc+(STAFF[k].home?" Home: "+STAFF[k].home+".":"")+"</li>").join("")+"</ul><div class='btnrow'><button class='btn ghost' data-explain='d_"+d.id+"'>Rating details</button></div></div>").join("")+"</div>"; }
+function staffNote(c,a){
+  if(svc().fires.some(f=>f.i===a)) return "<p><b class='neg'>This building is on fire.</b></p><div class='btnrow'><button class='btn ghost' data-open='staff'>Staff</button></div>";
+  const k=Object.keys(NEW_STAFF).find(k=>(SITES[k]||[]).some&&Array.isArray(SITES[k])&&SITES[k].some(s=>s.i===a))||(c.b&&EMS_HOMES[c.b]?"ems":null);
+  return k?"<p class='muted'>Home base for "+STAFF[k].name+" ("+staffN(k)+" in town).</p><div class='btnrow'><button class='btn ghost' data-open='staff'>Manage staff</button></div>":"";
+}
+
+
 // ---------------------------------------------------------------- toasts
 let alertTimer = null;
 function toast(title, text, kind, isBlocked){
-  const plain=/funds|build|road|Site|bounds|zone|available|repay|Game over|needed|limit|Cannot repair|connection|docks needed/i.test(title);
+  const plain=/funds|build|road|Site|bounds|zone|available|repay|Game over|needed|limit|Cannot repair|connection|docks needed|needed$/i.test(title);
   const inner=(isBlocked ? "<div class='t'>"+(plain?"Not allowed":"Blocked by the Constitution")+"</div>" : "") + "<div class='h'>"+esc(title)+"</div><div>"+esc(text)+"</div>";
   logNote(title,text,isBlocked?"blocked":kind);
   if (!isBlocked && ((!SETTINGS.tips && TIP_RE.test(title)) || (!SETTINGS.events && EVENT_RE.test(title)))) return;
@@ -4762,6 +5183,8 @@ function migrateV4(s){
   for(const e of (s.ledger||[])){ if(e.rev) e.rev.portFee=0; if(e.exp){ e.exp.highways=0; e.exp.waterfront=0; } }
   return s;
 }
+// v5 -> v6: departments start empty. Existing bus and ferry routes receive their operators on load.
+function migrateV5(s){ s.svc=blankSvc(); s.staff=Object.assign({},s.staff||{}); for(const k in NEW_STAFF) s.staff[k]=0; s.v=6; return s; }
 function applyLoaded(obj){
   let s = obj && obj.state ? obj.state : obj;
   if (!validateState(s)) return false;
@@ -4769,14 +5192,16 @@ function applyLoaded(obj){
   if (ver===2 && s.tiles.length===900) s=migrateV2(s);
   else if (ver===3 && s.tiles.length===CORE*CORE) s=migrateV4(migrateV3(s));
   else if (ver===4 && s.tiles.length===CORE*CORE) s=migrateV4(s);
+  else if (ver===5 && s.tiles.length===GRID*GRID) s=migrateV5(s);
   else if (ver!==SAVE_VERSION || s.tiles.length!==GRID*GRID) return false;
+  if (ver<5) s=migrateV5(s);
   if (s.tiles.some(c=>!c || (c.k===K.BIZ && c.ref===undefined && !BIZ[c.b]) || (c.civic && !CIVIC[c.civic]))) return false;
   const fresh=blankState(scenarioById(s.scenario));
   const prev=S;
   try{
     S=Object.assign(fresh,s); S.v=SAVE_VERSION;
     const d=blankState(scenarioById(s.scenario));
-    for (const k of ["events","staff","fees", "research","funding","powers", "transit","rec","land","ferry"]) S[k]=Object.assign(d[k],s[k]||{});
+    for (const k of ["events","staff","fees", "research","funding","powers", "transit","rec","land","ferry","svc"]) S[k]=Object.assign(d[k],s[k]||{});
     rng = mulberry32((S.seed||1) + S.month*7919);
     recompute(false);
   }catch(e){ S=prev; recompute(false); return false; }
@@ -4784,7 +5209,7 @@ function applyLoaded(obj){
   $("#endmodal").classList.remove("open"); $("#picker").classList.remove("open");
   return true;
 }
-function afterLoad(){ ferryPick=null; dragLine=null; selected=null; clearNotes(); helpTab="map"; lastCtl=null; routePick=null; showRoutes=false; $("#firstTip").classList.remove("show"); groundDirty=true; $$(".meter").forEach(m=>m._base=undefined); resetWalkers(); updateTicker(); toolbarDirty(); setTool("inspect"); renderTop(); refreshInfo(false); checkRepairTip(); }
+function afterLoad(){ deptTab="all"; ferryPick=null; dragLine=null; selected=null; clearNotes(); helpTab="map"; lastCtl=null; routePick=null; showRoutes=false; $("#firstTip").classList.remove("show"); groundDirty=true; $$(".meter").forEach(m=>m._base=undefined); resetWalkers(); updateTicker(); toolbarDirty(); setTool("inspect"); renderTop(); refreshInfo(false); checkRepairTip(); }
 function loadFrom(key){ try { const raw = localStorage.getItem(key); if (!raw) return false; return applyLoaded(JSON.parse(raw)); } catch(e){ return false; } }
 function exportSave(){
   const text = serialize();
@@ -4883,7 +5308,7 @@ window.GT = {
   centerOn, goals:()=>scenarioById(S.scenario).goals.map(goalInfo),
   walkers:()=>walkers.map(w=>({id:w.id,tend:!!w.tend,task:w.task,staff:w.staff,x:w.x,y:w.y,inside:w.inside,sx:w.x*cam.z+cam.x,sy:(w.y-6)*cam.z+cam.y})),
   setTimeScale:v=>{timeScale=v;}, forceCitizens:n=>{forceCitizens=n;syncWalkers();}, frames:()=>frames, badges:()=>badgesDrawn, setZoom:z=>{cam.z=z;clampCam();}, inspect:(x,y)=>{selWalker=null;showTileInfo(x,y,true);},
-  vehicles:()=>vehicles.map(v=>({id:v.id,type:v.type,x:v.x,y:v.y,t:v.t,dir:v.dir,hidden:v.hidden,riders:v.riders,boarded:v.boarded,route:v.route,leg:v.leg,kind:v.kind})),
+  vehicles:()=>vehicles.map(v=>({id:v.id,type:v.type,x:v.x,y:v.y,t:v.t,dir:v.dir,hidden:v.hidden,riders:v.riders,boarded:v.boarded,route:v.route,leg:v.leg,kind:v.kind,job:v.job})),
   routes:()=>TOWN.routes.map(r=>({id:r.id,stops:r.stops.slice(),riders:r.riders,len:r.path.length})),
   setRec, addRoute, removeRoute, setAutoRoutes, repairBuilding, repairAll, repairCost,
   setDayClock:t=>{dayClock=t;}, stepVehicles:(sec)=>{for(let i=0;i<sec*20;i++) updateVehicles(0.05);}, forceCars:n=>{forceCars=n;syncVehicles();},
@@ -4895,7 +5320,11 @@ window.GT = {
   drivePath:(a,b)=>{const o=[]; return drivePath(a,b,o)?o:null;},
   buyParcel, parcelPrice, parcelOpen, terrain:PMAP.slice(), world:()=>({trade:Object.assign({},WORLD.trade),noisy:WORLD.noisy,ports:WORLD.ports.slice(),piers:WORLD.piers.slice()}),
   canTower, growLandmark, landValue, walkersDrawn:()=>walkersDrawn,
-  version: SAVE_VERSION, release:"3.2",
+  staffTypes:Object.keys(STAFF), depts:DEPTS.map(d=>d.id), setAutoStaff,
+  startFire:(x,y)=>{const f=startFire(x===undefined?undefined:idx(x,y)); return f?f.id:null;}, fires:()=>svc().fires.map(f=>Object.assign({},f)),
+  medCall:(x,y)=>{const m=medCall(x===undefined?undefined:idx(x,y)); return m?m.id:null;}, medAnswered:()=>medAnswered,
+  startSnow, startOutage, plowed:()=>plowed.size,
+  version: SAVE_VERSION, release:"3.3",
 };
 loadAssets().then(boot);
 </script><div id="gt-draft-preview" aria-label="Draft preview">Draft preview</div>
