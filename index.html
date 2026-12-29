@@ -315,6 +315,12 @@ table.fin th,table.fin td{padding:4px 5px;} table.fin td.n{font-size:13px;}
 
 #gateInput{width:100%;min-height:44px;border:2px solid var(--gt-brass);border-radius:8px;padding:0 12px;background:#fff;color:#1B2A41;margin-bottom:10px;font-size:16px;-webkit-user-select:text;user-select:text;box-sizing:border-box;}
 .gate{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:6px 0;border-top:1px solid rgba(0,0,0,.1);} .gate .btnrow{margin:0;}
+
+#upBar{position:absolute;left:10px;bottom:64px;max-width:min(560px,calc(100% - 80px));box-sizing:border-box;background:var(--gt-navy-deep);color:var(--gt-text-on-navy);border:2px solid #7CC8F0;border-radius:10px;padding:8px 10px;font-size:15px;line-height:1.3;z-index:4;display:flex;flex-direction:column;gap:5px;}
+#upBar[hidden]{display:none;} #upBar.top{bottom:auto;top:10px;max-width:min(560px,calc(100% - 124px));} #toolhint.show~#upBar.top{top:70px;}
+#upBar .uprow{display:flex;flex-wrap:wrap;gap:6px;} #upBar .btn{min-height:44px;padding:0 12px;} #upBar .btn.on{background:#C6A15B;color:#1B2A41;} #upBar .upwarn{color:#FFD27A;}
+@media (max-width:640px){#upBar,#upBar.top{left:6px;max-width:calc(100% - 12px);font-size:14px;} #upBar .btn{padding:0 9px;}}
+#toolbar .tool[data-tool=upgrade] .lb,#toolbar .tool[data-tool=reserve] .lb,#toolbar .tool[data-tool=dig] .lb{white-space:nowrap;letter-spacing:-0.2px;}
 </style><style>
 #gt-draft-preview{position:fixed;left:6px;top:6px;box-sizing:border-box;height:20px;padding:0 8px;margin:0;border:1px solid #C6A15B;border-radius:999px;background:rgba(17,28,46,.88);color:#F4EFE6;font:600 11px/18px "Source Sans 3",sans-serif;white-space:nowrap;pointer-events:none;user-select:none;-webkit-user-select:none;z-index:1000;}
 </style></head><body><div id="app">
@@ -334,6 +340,7 @@ table.fin th,table.fin td{padding:4px 5px;} table.fin td.n{font-size:13px;}
     <canvas id="map" aria-label="City map"></canvas>
     <div id="toolhint"><span id="toolhintText"></span><button class="nbtn" id="dragBtn" hidden aria-pressed="false">Drag: Pan</button><button class="nbtn" id="toolDone">Done</button></div>
     <button id="goalchip"></button>
+    <div id="upBar" hidden></div>
     <div id="rampOffer" hidden><span>Connect to the highway?</span><button class="btn" id="rampYes">Build ramp</button><button class="btn ghost" id="rampNo">Not now</button></div>
     <div id="mapbtns"><button class="nbtn" id="btnBell" aria-label="Notifications"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6v4l-2 4h16l-2-4V9a6 6 0 0 0-6-6z" fill="currentColor"/><circle cx="12" cy="19.5" r="2.2" fill="currentColor"/></svg><span id="bellCount" hidden>0</span></button><button class="nbtn" id="btnKey" aria-label="Help and map key" title="Help and map key">?</button></div>
     <div id="firstTip" role="status"><span class="bang">!</span><span>A yellow <b>!</b> means a building needs repairs. Tap it to see how to fix it.</span><button class="btn" id="tipKey">Help</button><button class="btn ghost" id="tipOk">Got it</button></div>
@@ -369,7 +376,7 @@ table.fin th,table.fin td{padding:4px 5px;} table.fin td.n{font-size:13px;}
       <li><b>Staff and research.</b> Hire staff to fight crime, wear, and litter. Fund research to unlock new buildings.</li>
       <li><b>Constitution.</b> Actions outside the enumerated powers or beyond hard limits are blocked. Amendments need a supermajority.</li>
       <li><b>Traffic and schools.</b> Add mechanics, bus routes, and schools from the Transit and Schools menus. Manage routes and fares in the Transit panel.</li>
-      <li><b>Grow outward.</b> Buy parcels in the Land panel. Build highways with ramps, docks, ferries, and a cargo port. Office towers rise in a busy, valuable downtown. Homes stay houses.</li>
+      <li><b>Grow outward.</b> Buy parcels in the Land panel. Build highways with ramps, docks, ferries, and a cargo port. Busy shops level up but keep their look, and homes stay houses. Place towers yourself, and dig new water with the Water Tool.</li>
       <li><b>Repairs.</b> A yellow ! marks a worn building. Tap it to repair it or offer a repair grant.</li>
       <li><b>Map.</b> The ? button explains every icon and rating. Tap any number to learn what it means. Drag to pan. With Road or Highway selected, the Drag button switches between panning and building. Pinch, scroll, or use + and &minus; to zoom.</li>
     </ol>
@@ -831,7 +838,7 @@ function blankState(sc){
   const tiles = [];
   for (let i=0;i<GRID*GRID;i++) tiles.push({ k:K.GRASS, lvl:0 });
   const st = {
-    v: SAVE_VERSION, seed: (Date.now() & 0x7fffffff), month: 0,
+    v: SAVE_VERSION, looks:1, seed: (Date.now() & 0x7fffffff), month: 0,
     treasury: sc.treasury, debt: sc.debt, tiles,
     taxes: { income:0.03, property:0.010, sales:0.015 },
     caps: { income:0.08, property:0.020, sales:0.04, debt:1.0 },
@@ -860,7 +867,7 @@ function blankState(sc){
 function newGame(scId){
   const sc = scenarioById(scId || "founding");
   const st = blankState(sc);
-  generateTown(st); fillWild(st.tiles, st.land.owned);
+  generateTown(st); fillWild(st.tiles, st.land.owned); reserveStart(st.tiles);
   S = st;
   rng = mulberry32(st.seed);
   checkUnlocks(true);
@@ -1076,7 +1083,7 @@ function recompute(initial){
   scanSites(population);
   const tr = computeTown(P,households,capacity,population);
   const wd = computeWorld(P,households);
-  const rl = computeRail(P,households); value += rl.uplift;
+  const rl = computeRail(P,households); value += rl.uplift; value += computeShore(P).uplift;
   jobs += wd.ports*80 + wd.marinas*10;
   amenH += Math.min(6,wd.marinas*4) + Math.min(3,wd.docks); amenT += Math.min(8,wd.marinas*5);
   computeParks(population);
@@ -1152,7 +1159,7 @@ function computeBudget(){
   const exp = {
     police: cc.police*CIVIC.police.upkeep*f.police + pop*3*f.police,
     courts: cc.court*CIVIC.court.upkeep*f.courts + pop*0.4*f.courts,
-    roads: (st.roads*100+(st.world.brUpkeep||0))*f.roads + pop*0.4,
+    roads: (st.roads*100+ (st.world.brUpkeep||0)+(st.world.aveUpkeep||0))*f.roads + pop*0.4,
     fire: cc.fire*CIVIC.fire.upkeep*f.fire + pop*2.5*f.fire,
     schools: SCHOOL_IDS.reduce((a,k)=>a+cc[k]*CIVIC[k].upkeep,0)*f.schools + pop*6*f.schools,
     transit: st.traffic.upkeep, highways: st.world.hwUpkeep, waterfront: st.world.waterUpkeep, rail: st.rail.upkeep,
@@ -1278,6 +1285,7 @@ function computeHappiness(){
     ["free","Liberty", clamp((st.targets.liberty-70)*0.2, -10, 4), st.targets.liberty<70 ? "Too many rules in this town" : "I like how free this town is"],
   ];
   if (st.grounds.recHappy>0) rows.push(["rec","Recreation programs", st.grounds.recHappy, "My kids love the recreation programs"]);
+  if (st.shore&&st.shore.happy>0) rows.push(["shore","Waterfront homes and parks", st.shore.happy, "I love being near the water"]);
   if (st.world.noise>0) rows.push(["noise","Highway noise", -Math.min(4,st.world.noise*12), "The highway noise keeps me up"]);
   if (st.traffic.routes||st.world.ferries) rows.push(["transit","Public transit", Math.min(4, st.traffic.share*25), "The bus makes getting around easy"]);
   if (st.svc.fx.happy>0) rows.push(["svc","City services", st.svc.fx.happy, "City services here are excellent"]);
@@ -1903,15 +1911,16 @@ function lineTiles(a,b){
 function roadCost(t,c){ const wet=c.k===K.WATER||!!c.br; return t==="highway"?HW_COST+(wet?BR_HW_COST:0):COST.road+(wet?BR_COST:0); }
 function placeLine(t,a,b,opts){
   if(t==="track") return placeRail(a,b,opts);
+  if(isUpTool(t)) return upLine(t,a,b,opts);
   opts=opts||{}; if(S.over) return {ok:false,reason:"over"};
   const P=planLine(t,a,b), fresh=[]; let n=0, spent=0, why="", nb=0, no=0, meet=-1;
   for(const q of P.L){ const c=S.tiles[q.i];
     if(q.act==="no"){ why=q.why; continue; } if(q.act==="meet"){ meet=q.i; continue; } if(q.act==="skip") continue;
     if(S.treasury<q.cost){ why=q.act==="over"?"The treasury is too low for an overpass ("+fmtMoney(q.cost)+").":"The treasury is too low."; break; }
     spend(q.cost); spent+=q.cost; n++;
-    if(t==="highway"){ const o={k:K.ROAD,lvl:0,dmg:0,hw:1}; if(c.k===K.WATER||c.br){ o.br=1; nb++; } if(q.act==="over"){ o.ov=ovCode((P.ax+1)%2); no++; } S.tiles[q.i]=o; fresh.push(q.i); }
+    if(t==="highway"){ const o={k:K.ROAD,lvl:0,dmg:0,hw:1}; if(c.k===K.WATER||c.br){ o.br=1; nb++; if(c.dug) o.dug=1; } if(q.act==="over"){ o.ov=ovCode((P.ax+1)%2); no++; } S.tiles[q.i]=o; fresh.push(q.i); }
     else if(q.act==="over"){ c.ov=ovCode(P.ax); no++; }
-    else { const o={k:K.ROAD,lvl:0,dmg:0}; if(c.k===K.WATER){ o.br=1; nb++; } if(c.rl) o.rl=1; S.tiles[q.i]=o; fresh.push(q.i); } }
+    else { const o={k:K.ROAD,lvl:0,dmg:0}; if(c.k===K.WATER){ o.br=1; nb++; if(c.dug) o.dug=1; } if(c.rl) o.rl=1; S.tiles[q.i]=o; fresh.push(q.i); } }
   if(!n){ if(meet>=0&&!why) return roadOnHighway(meet,opts); if(!opts.silent&&why) blocked(t==="road"?"No road connection":"Cannot build here",why); return {ok:false,reason:why}; }
   afterBuild();
   if(!opts.silent){
@@ -1979,9 +1988,9 @@ let WORLD={hw:0,ramps:0,piers:[],ports:[],ferries:[],water:[],freight:[],edges:[
 function isFreight(c){ return c.k===K.IND||(c.k===K.BIZ&&(BIZ[c.b].cat==="ind"||BIZ[c.b].cat==="ag")&&!BIZ[c.b].fx.o); }
 function computeWorld(P,households){
   if(!S.land) S.land=blankLand(); if(!S.ferry) S.ferry=blankFerry();
-  const W={hw:0,ramps:0,piers:[],ports:[],ferries:[],water:[],freight:[],edges:[],trade:{},noisy:0,towers:0,uni:0,br:0,brHw:0,ov:0};
+  const W={hw:0,ramps:0,piers:[],ports:[],ferries:[],water:[],freight:[],edges:[],trade:{},noisy:0,towers:0,uni:0,br:0,brHw:0,ov:0,ave:0};
   const [bx,by]=landBounds();
-  for(const i of P.roads){ const c=S.tiles[i],x=i%GRID,y=(i/GRID)|0; if(c.hw) W.hw++; if(c.br){ if(c.hw) W.brHw++; else W.br++; } if(c.ramp) W.ramps++; if(c.ov) W.ov++;
+  for(const i of P.roads){ const c=S.tiles[i],x=i%GRID,y=(i/GRID)|0; if(c.hw) W.hw++; if(c.br){ if(c.hw) W.brHw++; else W.br++; } if(c.ramp) W.ramps++; if(c.ov) W.ov++; if(c.ave&&!c.hw) W.ave++;
     if(x<=4||y<=4||x>=bx-5||y>=by-5) W.edges.push(i); }
   P.streets=P.roads.filter(i=>!S.tiles[i].hw);
   if(!W.edges.length&&P.roads.length) W.edges.push(P.roads[0],P.roads[P.roads.length-1]);
@@ -1996,6 +2005,7 @@ function computeWorld(P,households){
     if(c.b==="b_university") W.uni++;
     if(c.b&&isLandmark(BIZ[c.b])) W.towers++;
   }
+  scanDug(W);
   // ferries
   if(S.ferry.auto){ S.ferry.routes=[]; const left=W.piers.slice();
     while(left.length>1&&S.ferry.routes.length<6){ const a=left.shift(); let bi=-1,bd=-1; left.forEach((b,k)=>{ const d=dist(a.w,b.w); if(d>bd&&d>=4&&waterPath(a.w,b.w)){bd=d;bi=k;} }); if(bi>=0) S.ferry.routes.push({id:S.ferry.routes.length+1,a:a.i,b:left.splice(bi,1)[0].i}); }
@@ -2019,12 +2029,13 @@ function computeWorld(P,households){
   const tr=S.stats.traffic;
   tr.ferryRiders=Math.round(riders);
   if(riders>0){ const labor=Math.max(1,households*1.25), add=Math.min(0.3,riders/labor); tr.share=Math.min(0.8,tr.share+add); tr.cars=Math.round(tr.cars*(1-0.6*add)); tr.rides+=Math.round(riders*40); }
+  tr.roadCap+=W.ave*AVE_CAP;
   if(W.hw) tr.roadCap+=W.hw*(W.ramps?33:0);
   tr.load=tr.cars/tr.roadCap; tr.congestion=clamp((tr.load-0.55)/1.1,0,1);
   tr.commuteMin=Math.max(6,Math.round(12+18*tr.congestion+10*(P.farShare||0)*(1-tr.share)-6*tr.share-(W.ramps?Math.min(4,W.hw/8):0)));
   tr.upkeep+=W.ferries.length*FERRY_UPKEEP;
   if(W.uni) tr.eduTarget=clamp(tr.eduTarget+15,0,100);
-  S.stats.world={hw:W.hw,ramps:W.ramps,hwUpkeep:W.hw*HW_UPKEEP+W.ramps*RAMP_UPKEEP+W.brHw*BR_HW_UPKEEP+W.ov*OV_UPKEEP,overpasses:W.ov,bridges:W.br+W.brHw,brUpkeep:W.br*BR_UPKEEP,piers:W.piers.length,ports:W.ports.length,ferries:W.ferries.length,served,ships,
+  S.stats.world={hw:W.hw,ramps:W.ramps,hwUpkeep:W.hw*HW_UPKEEP+W.ramps*RAMP_UPKEEP+W.brHw*BR_HW_UPKEEP+W.ov*OV_UPKEEP,overpasses:W.ov,avenues:W.ave,aveUpkeep:W.ave*AVE_UPKEEP,bridges:W.br+W.brHw,brUpkeep:W.br*BR_UPKEEP,piers:W.piers.length,ports:W.ports.length,ferries:W.ferries.length,served,ships,
     waterUpkeep:cc("dock")*CIVIC.dock.upkeep+cc("marina")*CIVIC.marina.upkeep+cc("port")*CIVIC.port.upkeep,
     tradeBoost:Math.min(0.08,served*0.012)+(W.ramps?Math.min(0.03,W.hw/1000):0),
     noise:P.homes.length?W.noisy/P.homes.length:0,towers:W.towers,marinas:cc("marina"),docks:cc("dock")};
@@ -2034,7 +2045,7 @@ function computeWorld(P,households){
 // ---------------------------------------------------------------- towers
 function landValue(i){ const x=i%GRID,y=(i/GRID)|0; let n=0;
   for(let j=-4;j<=4;j++) for(let k=-4;k<=4;k++){ if(!inBounds(x+k,y+j)) continue; const c=S.tiles[idx(x+k,y+j)]; if(c.lvl>0&&c.k>=K.RES&&c.k<=K.CHURCH) n+=c.k===K.IND?0:1; }
-  return clamp(n/30,0,1)*(0.6+0.8*S.metrics.prosperity/100)+(RAIL.live.length?railUplift(i):0); }
+  return clamp(n/30,0,1)*(0.6+0.8*S.metrics.prosperity/100)+(RAIL.live.length?railUplift(i):0)+(dugCount&&shoreNear[i]?SHORE_VALUE:0); }
 function roadSides(i){ const x=i%GRID,y=(i/GRID)|0; return DIRS.filter(([a,b])=>isStreet(x+a,y+b)).length; }
 function canTower(i,d){ const c=S.tiles[i], st=S.stats; if(c.k!==K.COM||c.lvl<3||c.lvl>=5) return false;
   const pop=c.lvl===3?3000:5000; if(st.population<pop||d<0.5) return false;
@@ -2047,13 +2058,13 @@ function growLandmark(){
   const b=opts[Math.floor(rng()*opts.length)], n=b.size;
   for(let i=0;i<S.tiles.length;i++){ const x=i%GRID,y=(i/GRID)|0, c=S.tiles[i]; if(c.k!==K.COM) continue;
     const q=[]; for(let j=0;j<n;j++) for(let k=0;k<n;k++) q.push([x+k,y+j]);
-    if(!q.every(([a,e])=>inBounds(a,e)&&S.tiles[idx(a,e)].k===c.k&&S.tiles[idx(a,e)].lvl<=1)) continue;
+    if(!q.every(([a,e])=>inBounds(a,e)&&S.tiles[idx(a,e)].k===c.k&&!S.tiles[idx(a,e)].lvl)) continue;
     if(accessRoad(x,y,n)<0||landValue(i)<0.5) continue;
     stamp(S.tiles,x,y,n,{k:K.BIZ,b:b.id,built:S.month}); groundDirty=true; addNews("Developers opened a new "+b.name.toLowerCase()+"."); return; }
 }
 // Level changes are stamped so a lot holds its new level for at least 6 months.
 const LEVEL_HOLD=6;
-function levelUp(c){ if(c.k===K.RES&&c.lvl>=3) return; if(!c.lvl) c.dmg=0; c.lvl++; c.lv=S.month; }
+function levelUp(c){ if(c.k===K.RES&&c.lvl>=3) return; if(!c.lvl){ c.dmg=0; delete c.look; } c.lvl++; c.lv=S.month; }
 function canDrop(c){ return c.lv===undefined||S.month-c.lv>=LEVEL_HOLD; }
 function towerUp(c,i){ if(c.k===K.COM) levelUp(c); }
 // v3.4.1: homes never become towers. Convert any auto-grown residential tower in an older save.
@@ -2307,7 +2318,7 @@ function railPath(a,b){
 }
 
 // ---------------------------------------------------------------- building track
-function railOK(c){ if(c.rl) return false; if(c.k===K.ROAD) return !c.hw&&!c.ramp&&!c.stop&&!c.br; return c.k===K.GRASS||c.k===K.TREE||c.k===K.WATER||(c.k>=4&&c.k<=6&&!c.lvl); }
+function railOK(c){ if(c.rl||c.rsv) return false; if(c.k===K.ROAD) return !c.hw&&!c.ramp&&!c.stop&&!c.br; return c.k===K.GRASS||c.k===K.TREE||c.k===K.WATER||(c.k>=4&&c.k<=6&&!c.lvl); }
 const railCost=c=>RAIL_COST+(c.k===K.WATER?RAIL_BR_COST:0);
 // A diagonal drag lays an L with one corner.
 function railDragTiles(a,b){
@@ -2323,7 +2334,7 @@ function placeRail(a,b,opts){
   if(!hasPower("transit")) return no("Not an enumerated power","Rail is not within the city's enumerated powers.");
   let n=0,spent=0,why="";
   for(const [x,y] of railDragTiles(a,b)){ const i=idx(x,y), c=S.tiles[i]; if(c.rl) continue;
-    if(!railOK(c)){ why=c.hw?"Track cannot cross a highway.":"Something is in the way."; continue; }
+    if(!railOK(c)){ why=c.rsv?"That land is reserved for a road.":c.hw?"Track cannot cross a highway.":"Something is in the way."; continue; }
     const cost=railCost(c); if(S.treasury<cost){ why="The treasury is too low."; break; }
     spend(cost); spent+=cost; n++;
     if(c.k===K.ROAD||c.k===K.WATER) c.rl=1; else S.tiles[i]={k:K.GRASS,lvl:0,rl:1}; }
@@ -2620,6 +2631,198 @@ function tourBudget(visits,rev){
 }
 function nameGate(i,name){ const n=String(name||"").replace(/\s+/g," ").trim().slice(0,24); if(n) S.tour.names[i]=n; else delete S.tour.names[i]; return n; }
 
+
+// ---------------------------------------------------------------- v3.4.3: road upgrades and reserved right-of-way
+const AVE_COST=6000, AVE_UPKEEP=60, AVE_CAP=11, BUY_PREMIUM=0.2;
+TOOLS.push({id:"upgrade",label:"Upgrade",key:"",price:AVE_COST},{id:"reserve",label:"Reserve Land",key:"",price:0});
+const isUpTool=t=>t==="upgrade"||t==="reserve"||t==="dig";
+const plainRoad=c=>c.k===K.ROAD&&!c.hw&&!c.ramp;
+const canReserve=c=>!c.rl&&(c.k===K.GRASS||c.k===K.TREE||(c.k>=4&&c.k<=6&&!c.lvl));
+function reserveStart(t){ for(let x=0;x<=5;x++) t[idx(x,17)]={k:K.GRASS,lvl:0,rsv:1}; }
+function setReserve(i,on){ const c=S.tiles[i];
+  if(!on){ if(!c.rsv) return false; delete c.rsv; return true; }
+  if(c.rsv||!canReserve(c)) return false;
+  if(c.k>=4) S.tiles[i]={k:K.GRASS,lvl:0,rsv:1}; else c.rsv=1; return true; }
+function reserveWhy(c){ return c.k===K.ROAD?"That is already a road.":c.k===K.WATER?"Water cannot be reserved. Roads cross it as bridges.":c.rl?"Rail track is in the way.":c.k===K.WILD?"Buy that land first.":"Only open land or vacant lots can be reserved."; }
+function paintReserve(a,b,opts){
+  opts=opts||{}; const L=lineTiles(a,b); if(!L.length||S.over) return {ok:false};
+  const first=S.tiles[idx(L[0][0],L[0][1])], on=opts.on!==undefined?opts.on:!first.rsv; let n=0;
+  for(const [x,y] of L) if(setReserve(idx(x,y),on)) n++;
+  if(!n) return opts.silent?{ok:false,reason:reserveWhy(first)}:blocked("Cannot build here",reserveWhy(first));
+  afterBuild(); return {ok:true,count:n,on};
+}
+// Straight stretch of road through tile i, used for taps and quick actions.
+function roadRun(i,forUpgrade){
+  const c=S.tiles[i], st=(j,d)=>{ const n=tileAt(j,d); return n>=0&&plainRoad(S.tiles[n]); };
+  const ax=(st(i,1)||st(i,3))&&!(st(i,0)&&st(i,2))?1:0, p=(ax+1)%2;
+  const side=j=>st(j,p)||st(j,p+2);
+  const corr=j=>[p,p+2].some(d=>{ const n=tileAt(j,d); return n>=0&&!!S.tiles[n].rsv; });
+  const inC=corr(i);
+  const walk=d=>{ let j=i; for(let k=0;k<GRID;k++){ if(!st(j,d)) break; const n=tileAt(j,d);
+      if(forUpgrade){ if(inC?!corr(n):(side(n)||corr(n))) break; }
+      else if(side(n)) break;
+      j=n; } return j; };
+  if(side(i)&&!(forUpgrade&&inC)) return {a:i,b:i,ax};
+  return {a:walk(ax===1?3:0),b:walk(ax===1?1:2),ax};
+}
+function reserveSides(i,on){ const r=roadRun(i,false), p=(r.ax+1)%2; let n=0;
+  for(const [x,y] of lineTiles(pt(r.a),pt(r.b))) for(const d of [p,p+2]){ const q=tileAt(idx(x,y),d); if(q>=0&&setReserve(q,on)) n++; }
+  if(n) afterBuild(); return n; }
+const pt=i=>({x:i%GRID,y:(i/GRID)|0});
+
+// Plan an upgrade of the road between tiles a and b. kind "ave" or "hw". side is a direction for widening.
+function planUpgrade(a,b,kind,side){
+  const L=lineTiles(pt(a),pt(b)).map(([x,y])=>idx(x,y));
+  const ax=L.length>1?(Math.abs(L[1]-L[0])===1?1:0):roadRun(a,true).ax;
+  const main=L.filter(i=>plainRoad(S.tiles[i]));
+  const base={a,b,ax,kind,main,tiles:[],ramps:[],buys:[],bad:[],build:0,buy:0,rampCost:0,cost:0,why:"",stops:0,lost:0,side:-1,kept:0};
+  if(!main.length){ base.why="Choose a stretch of normal road to upgrade."; return base; }
+  if(kind==="ave"){
+    base.tiles=main.filter(i=>!S.tiles[i].ave); base.build=base.tiles.length*AVE_COST; base.cost=base.build;
+    if(!base.tiles.length) base.why="This stretch is already an avenue.";
+    return base; }
+  const p=(ax+1)%2;
+  if(side===p||side===p+2) return planWide(base,side);
+  const A=planWide(Object.assign({},base),p), B=planWide(Object.assign({},base),p+2);
+  const score=q=>(q.why?1e12:0)+q.cost+q.buys.length*1e6+q.lost*20000-q.res*50000;
+  return score(B)<score(A)?B:A;
+}
+function planWide(U,side){
+  Object.assign(U,{side,tiles:[],ramps:[],buys:[],bad:[],build:0,buy:0,rampCost:0,cost:0,why:"",stops:0,lost:0,res:0,kept:0});
+  const H=new Set(), fixed=c=>c.k===K.ROAD&&!c.hw&&!c.ramp&&(c.rl||c.br);
+  const keep=new Set();
+  for(const i of U.main){ const c=S.tiles[i];
+    if(c.rl){ keep.add(i); U.kept++; continue; }
+    const s=tileAt(i,side); if(s<0){ U.bad.push(i); U.why="There is no room to widen on this side."; continue; }
+    const q=S.tiles[s], A=anchorOf(s), Q=S.tiles[A];
+    if(q.rl){ keep.add(i); U.kept++; continue; }
+    if(q.k===K.WILD){ U.bad.push(s); U.why="Buy the land beside this road first."; continue; }
+    if(Q.k===K.CHURCH){ U.bad.push(s); U.why="The church is in the way and cannot be taken."; continue; }
+    if(Q.k===K.CIVIC||Q.k===K.PARK){ U.bad.push(s); U.why=tileName(Q)+" is in the way. Choose another stretch or the other side."; continue; }
+    if(isOccupiedPrivate(Q)&&!U.buys.includes(A)) U.buys.push(A);
+    if(q.rsv) U.res++;
+    H.add(i); H.add(s); }
+  // A touching bridge, crossing, or bus stop cannot hold a ramp, so the highway end becomes the ramp.
+  const rampSet=new Set();
+  for(const i of Array.from(H)) for(let d=0;d<4;d++){ const n=tileAt(i,d); if(n<0||H.has(n)) continue; const c=S.tiles[n];
+    if(fixed(c)&&!S.tiles[i].br&&S.tiles[i].k!==K.WATER&&!S.tiles[i].hw){ H.delete(i); rampSet.add(i); break; } }
+  for(const i of H) for(let d=0;d<4;d++){ const n=tileAt(i,d); if(n<0||H.has(n)) continue; const c=S.tiles[n]; if(plainRoad(c)&&!fixed(c)) rampSet.add(n); }
+  for(const i of Array.from(rampSet)) if(![0,1,2,3].some(d=>H.has(tileAt(i,d))||hwAt(i,d))) rampSet.delete(i);
+  for(const i of H){ const c=S.tiles[i]; if(c.hw) continue; U.tiles.push(i); U.build+=roadCost("highway",c); if(c.stop) U.stops++; }
+  U.ramps=Array.from(rampSet); for(const i of U.ramps) if(S.tiles[i].stop) U.stops++; U.rampCost=U.ramps.length*RAMP_COST;
+  for(const A of U.buys) U.buy+=Math.round(marketValue(S.tiles[A],A%GRID,(A/GRID)|0)*(1+BUY_PREMIUM));
+  // Buildings that would lose their road.
+  const gone=new Set();
+  for(const i of H) for(let d=0;d<4;d++){ const n=tileAt(i,d); if(n<0||H.has(n)) continue; const A=anchorOf(n), Q=S.tiles[A];
+    if(!isBuilding(Q)||U.buys.includes(A)||gone.has(A)) continue; const z=sizeOf(Q), x=A%GRID, y=(A/GRID)|0; let ok=false;
+    for(let k=0;k<z;k++) for(const [u,v] of [[x+k,y-1],[x+k,y+z],[x-1,y+k],[x+z,y+k]]) if(isStreet(u,v)&&!H.has(idx(u,v))) ok=true;
+    if(!ok) gone.add(A); }
+  U.lost=gone.size; U.cost=U.build+U.rampCost+U.buy;
+  if(!U.why&&!U.tiles.length) U.why="This stretch is too short or blocked for a highway.";
+  return U;
+}
+function applyUpgrade(U,opts){
+  opts=opts||{}; const no=(t,w)=>opts.silent?{ok:false,blocked:true,reason:w}:blocked(t,w);
+  if(S.over) return {ok:false};
+  U=planUpgrade(U.a,U.b,U.kind,U.side);
+  if(U.why) return no("Cannot build here",U.why);
+  if(S.treasury<U.cost) return no(U.buy?"Just compensation required":"Not enough funds","This upgrade costs "+fmtFull(U.cost)+" and the treasury has "+fmtFull(S.treasury)+".");
+  if(U.kind==="ave"){ spend(U.cost); for(const i of U.tiles) S.tiles[i].ave=1; }
+  else {
+    if(U.buys.length){ take(U.buy); S.takings+=Math.min(2,U.buys.length-1); U.buys.forEach(clearTile);
+      addNews("Bought "+U.buys.length+(U.buys.length>1?" properties":" property")+" for a highway and paid the owners "+fmtMoney(U.buy)+"."); }
+    spend(U.build+U.rampCost);
+    const wd=U.ax?1:2;
+    for(const i of U.tiles){ const c=S.tiles[i], o={k:K.ROAD,lvl:0,dmg:0,hw:1,wd}; if(c.k===K.WATER||c.br){ o.br=1; if(c.dug) o.dug=1; } S.tiles[i]=o; }
+    for(const i of U.ramps) S.tiles[i]={k:K.ROAD,lvl:0,dmg:0,ramp:1};
+  }
+  afterBuild();
+  if(!opts.silent) toast(U.kind==="ave"?"Avenue built":"Highway built",U.kind==="ave"?"This road now carries more traffic.":"The wider highway is open and joined to town by ramps.","good");
+  return {ok:true,count:U.tiles.length,cost:U.cost,buy:U.buy,ramps:U.ramps.length};
+}
+
+
+// ---------------------------------------------------------------- v3.4.3: water terraforming and fixed building looks
+// Assumption: a tile is about 30 m square. Digging 2 m deep moves about 2,350 cubic yards at roughly $8 to $9 each.
+const DIG_COST=20000, FILL_COST=15000, SHORE_REACH=2, SHORE_VALUE=0.15, POND_MIN=6;
+TOOLS.push({id:"dig",label:"Water Tool",key:"",price:DIG_COST});
+const wetTile=c=>c.k===K.WATER||!!c.br;
+function rectTiles(a,b){ const out=[], x0=clamp(Math.min(a.x,b.x),0,GRID-1), x1=clamp(Math.max(a.x,b.x),0,GRID-1), y0=clamp(Math.min(a.y,b.y),0,GRID-1), y1=clamp(Math.max(a.y,b.y),0,GRID-1);
+  for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++) out.push(idx(x,y)); return out; }
+function planWater(list,mode){
+  const W={mode,sel:Array.from(new Set(list)),tiles:[],buys:[],bad:[],bridges:0,build:0,brCost:0,buy:0,cost:0,why:"",note:""};
+  const skip=(i,w)=>{ W.bad.push(i); W.note=w; };
+  for(const i of W.sel){ const c=S.tiles[i];
+    if(c.k===K.WILD){ skip(i,"Buy that land first."); continue; }
+    if(mode==="fill"){ if(wetTile(c)){ W.tiles.push(i); W.build+=FILL_COST; } continue; }
+    if(wetTile(c)) continue;
+    if(c.rsv){ skip(i,"Reserved road land was skipped."); continue; }
+    if(c.k===K.ROAD){
+      if(c.ramp||c.ov||c.rl||c.stop){ skip(i,"Ramps, overpasses, bus stops, and rail crossings were skipped."); continue; }
+      W.tiles.push(i); W.build+=DIG_COST; W.brCost+=c.hw?BR_HW_COST:BR_COST; W.bridges++; continue; }
+    if(c.rl){ W.tiles.push(i); W.build+=DIG_COST; W.brCost+=RAIL_BR_COST; W.bridges++; continue; }
+    const A=anchorOf(i), Q=S.tiles[A];
+    if(Q.k===K.CHURCH){ skip(i,"The church cannot be taken."); continue; }
+    if(Q.k===K.CIVIC||Q.k===K.PARK){ skip(i,"Public buildings and parks were skipped."); continue; }
+    if(isOccupiedPrivate(Q)&&!W.buys.includes(A)) W.buys.push(A);
+    W.tiles.push(i); W.build+=DIG_COST; }
+  if(mode==="fill"&&W.tiles.length){ const gone=new Set(W.tiles);
+    for(let p=0;p<S.tiles.length;p++){ const q=S.tiles[p]; if(!q.civic||q.ref!==undefined||!CIVIC[q.civic]||!CIVIC[q.civic].shore) continue; const x=p%GRID,y=(p/GRID)|0,n=sizeOf(q); if(waterNext(x,y,n)<0) continue; let left=false;
+      for(let k=0;k<n;k++) for(const [u,v] of [[x+n,y+k],[x-1,y+k],[x+k,y+n],[x+k,y-1]]) if(inBounds(u,v)&&isWater(idx(u,v))&&!gone.has(idx(u,v))) left=true;
+      if(!left) W.why="That would leave the "+tileName(q).toLowerCase()+" without water."; } }
+  for(const A of W.buys) W.buy+=Math.round(marketValue(S.tiles[A],A%GRID,(A/GRID)|0)*(1+BUY_PREMIUM));
+  W.cost=W.build+W.brCost+W.buy;
+  if(!W.why&&!W.tiles.length) W.why=W.note||(mode==="fill"?"Choose water to fill in.":"Choose land to dig.");
+  return W;
+}
+function applyWater(W,opts){
+  opts=opts||{}; const no=(t,w)=>opts.silent?{ok:false,blocked:true,reason:w}:blocked(t,w);
+  if(S.over) return {ok:false};
+  W=planWater(W.sel,W.mode); if(W.why) return no("Cannot build here",W.why);
+  if(S.treasury<W.cost) return no(W.buy?"Just compensation required":"Not enough funds","This work costs "+fmtFull(W.cost)+" and the treasury has "+fmtFull(S.treasury)+".");
+  if(W.buys.length){ take(W.buy); S.takings+=Math.min(2,W.buys.length-1); W.buys.forEach(clearTile); addNews("Bought "+W.buys.length+(W.buys.length>1?" properties":" property")+" for new water and paid the owners "+fmtMoney(W.buy)+"."); }
+  spend(W.build+W.brCost);
+  for(const i of W.tiles){ const c=S.tiles[i];
+    if(W.mode==="fill"){ if(c.br){ delete c.br; delete c.dug; } else if(c.rl){ c.k=K.GRASS; delete c.dug; delete c.lake; delete c.sea; } else S.tiles[i]={k:K.GRASS,lvl:0}; }
+    else if(c.k===K.ROAD){ c.br=1; c.dug=1; }
+    else if(c.rl){ c.k=K.WATER; c.dug=1; c.lake=1; }
+    else S.tiles[i]={k:K.WATER,lvl:0,lake:1,dug:1}; }
+  afterBuild();
+  if(!opts.silent) toast(W.mode==="fill"?"Land filled in":"Water dug",W.bridges?"Bridges keep every road and track connected.":W.mode==="fill"?"The new land is ready to use.":"Homes and parks nearby now have a waterfront.","good");
+  return {ok:true,count:W.tiles.length,cost:W.cost,buy:W.buy,bridges:W.bridges};
+}
+// Dug water near homes and parks. Small ponds hold no boats.
+const shoreNear=new Uint8Array(GRID*GRID), pondFlag=new Uint8Array(GRID*GRID);
+let dugCount=0;
+function scanDug(W){
+  shoreNear.fill(0); pondFlag.fill(0); dugCount=0;
+  for(let i=0;i<S.tiles.length;i++){ const c=S.tiles[i]; if(!c.dug||!wetTile(c)) continue; dugCount++; const x=i%GRID,y=(i/GRID)|0;
+    for(let j=-SHORE_REACH;j<=SHORE_REACH;j++) for(let k=-SHORE_REACH;k<=SHORE_REACH;k++) if(inBounds(x+k,y+j)) shoreNear[idx(x+k,y+j)]=1; }
+  if(!dugCount) return;
+  const seen=new Uint8Array(GRID*GRID);
+  for(const s of W.water){ if(seen[s]||!S.tiles[s].dug) continue; let h=0,t=0; wQ[t++]=s; seen[s]=1;
+    while(h<t){ const c=wQ[h++]; for(let d=0;d<4;d++){ const n=tileAt(c,d); if(n>=0&&!seen[n]&&isNav(n)){ seen[n]=1; wQ[t++]=n; } } }
+    if(t<POND_MIN) for(let k=0;k<t;k++) pondFlag[wQ[k]]=1; }
+  W.water=W.water.filter(i=>!pondFlag[i]);
+}
+function nearShore(i){ if(!dugCount) return false; const c=S.tiles[i], n=sizeOf(c), x=i%GRID, y=(i/GRID)|0;
+  for(let j=0;j<n;j++) for(let k=0;k<n;k++) if(shoreNear[idx(x+k,y+j)]) return true; return false; }
+const isHomeLot=c=>c.lvl>0&&(c.k===K.RES||(c.k===K.BIZ&&!!BIZ[c.b].fx.n));
+const shoreUplift=(c,i)=>dugCount&&isHomeLot(c)&&nearShore(i)?SHORE_VALUE:0;
+function computeShore(P){
+  let homes=0,parks=0,uplift=0;
+  if(dugCount){ for(let i=0;i<S.tiles.length;i++){ const c=S.tiles[i]; if(c.k<K.RES||c.ref!==undefined||c.lvl<=0) continue;
+      if(isHomeLot(c)){ if(nearShore(i)){ homes++; uplift+=baseValue(c)*SHORE_VALUE; } }
+      else if(c.civic&&CIVIC[c.civic].amenity&&nearShore(i)) parks++; } }
+  const happy=Math.min(5,Math.min(3,homes*0.25)+parks*1);
+  return S.stats.shore={tiles:dugCount,homes,parks,uplift,happy};
+}
+
+// Fixed looks: c.look is the level whose sprite a shop or factory keeps for life.
+const hasLook=c=>(c.k===K.COM||c.k===K.IND)&&c.lvl>0;
+const lookOf=c=>c.look||1;
+function freezeLooks(s){ if(s.looks) return; for(const c of s.tiles) if(c&&hasLook(c)) c.look=c.lvl; s.looks=1; }
+
 function maybeEvent(){
   if (S.month < 3) return;
   const r = rng();
@@ -2639,7 +2842,7 @@ function maybeEvent(){
       S.events.factory = 18;
       const spots = [];
       for (let y=0;y<GRID;y++) for (let x=0;x<GRID;x++){ const c=S.tiles[idx(x,y)]; if (c.k===K.IND && c.lvl<3 && hasRoad(x,y)) spots.push(c); }
-      if (spots.length){ spots[0].lvl = Math.min(3, spots[0].lvl+1); spots[0].lv=S.month; }
+      if (spots.length){ if(!spots[0].lvl) delete spots[0].look; spots[0].lvl = Math.min(3, spots[0].lvl+1); spots[0].lv=S.month; }
       addNews("A manufacturer chose Liberty Falls for a new plant, citing low taxes and light regulation.");
       toast("Factory opening", "A manufacturer opened a new plant in Liberty Falls, citing low taxes and light regulation.", "good");
     } else {
@@ -2792,14 +2995,15 @@ let selected = null;
 function tileName(c){
   if (c.ref!==undefined) c=S.tiles[c.ref];
   if (c.rl) return c.k===K.ROAD?"Level Crossing":bits(railMask(S.tiles.indexOf(c)))>=3?"Rail Switch":c.sig?"Block Signal":c.k===K.WATER?"Rail Bridge":"Rail Track";
+  if (c.rsv) return "Reserved for Road";
   if (c.k===K.GRASS) return "Open land";
-  if (c.k===K.WATER) return c.sea?"Coast":c.lake?"Lake":"River";
+  if (c.k===K.WATER) return c.dug?"New Water":c.sea?"Coast":c.lake?"Lake":"River";
   if (c.k===K.WILD) return "Unclaimed land";
   if (c.k===K.TREE) return c.hill?"Hills":"Woods";
   if (c.ov) return "Overpass";
   if (c.k===K.ROAD && c.br && !c.stop) return c.hw?"Highway Bridge":"Bridge";
-  if (c.k===K.ROAD) return c.hw?"Highway":c.ramp?"Highway Ramp":c.stop?"Bus Stop":"Road";
-  if (c.lvl>=4 && c.k===K.COM) return (c.lvl===4?"High-Rise Office":"Skyscraper")+", level "+c.lvl;
+  if (c.k===K.ROAD) return c.hw?"Highway":c.ramp?"Highway Ramp":c.stop?"Bus Stop":c.ave?"Avenue":"Road";
+  if (c.k===K.COM && c.lvl>0 && lookOf(c)>=4) return (lookOf(c)===4?"High-Rise Office":"Skyscraper")+", level "+c.lvl;
   if (c.k===K.RES && c.lvl>0) return "Single-Family Home, level "+Math.min(3,c.lvl);
   if (c.k===K.CHURCH) return "Community Church";
   if (c.k===K.BIZ) return BIZ[c.b].name;
@@ -2810,7 +3014,7 @@ function tileName(c){
 function isOccupiedPrivate(c){ return (c.k===K.RES||c.k===K.COM||c.k===K.IND||c.k===K.BIZ) && c.lvl>0; }
 function marketValue(c, x, y){
   if (c.ref!==undefined){ x=c.ref%GRID; y=(c.ref/GRID)|0; c=S.tiles[c.ref]; }
-  return Math.round(baseValue(c) * (c.k===K.RES&&c.lvl>=3&&richLot(idx(x,y))?1.15:1) * (0.6 + 0.8*S.metrics.prosperity/100) * (hasRoad(x,y)?1:0.85)*(RAIL.live.length?1+railUplift(idx(x,y)):1));
+  return Math.round(baseValue(c) * (c.k===K.RES&&c.lvl>=3&&richLot(idx(x,y))?1.15:1) * (0.6 + 0.8*S.metrics.prosperity/100) * (hasRoad(x,y)?1:0.85)*(RAIL.live.length?1+railUplift(idx(x,y)):1)*(1+shoreUplift(c,idx(x,y))));
 }
 function spend(v){ S.treasury-=v; S.capex=(S.capex||0)+v; }
 function clearTile(i){
@@ -2823,6 +3027,9 @@ function canPlace(t,x,y){
   const c=S.tiles[idx(x,y)];
   if (t==="inspect") return true;
   if (c.k===K.WILD) return false;
+  if (t==="dig") return true;
+  if (t==="reserve") return !!c.rsv||canReserve(c);
+  if (t==="upgrade") return plainRoad(c);
   if (t==="track") return railOK(c);
   if (t==="signal") return signalOK(c)&&bits(railMask(idx(x,y)))<3;
   if (c.rl){ if (t==="bulldoze") return true; if (t==="road") return c.k===K.GRASS; return false; }
@@ -2836,7 +3043,7 @@ function canPlace(t,x,y){
   for (let j=0;j<n;j++) for (let i=0;i<n;i++){
     if (!inBounds(x+i,y+j)) return false;
     const q=S.tiles[idx(x+i,y+j)];
-    if (q.rl||!(q.k===K.GRASS||q.k===K.TREE||(q.k>=4&&q.k<=6&&!q.lvl))) return false;
+    if (q.rl||q.rsv||!(q.k===K.GRASS||q.k===K.TREE||(q.k>=4&&q.k<=6&&!q.lvl))) return false;
   }
   if (d && d.shore && waterNext(x,y,n)<0) return false;
   if (d && d.rail && railNext(x,y,n)<0) return false;
@@ -2856,6 +3063,9 @@ function applyTool(x, y, opts){
   const no=(a,b)=>opts.silent?{ok:false,blocked:true,reason:b}:blocked(a,b);
   if (S.over) return no("Game over", "This city can no longer be governed. Start a new city from the Menu.");
   if (c.k===K.WILD) return no("Cannot build here", "Buy this land in the Land panel first.");
+  if (isUpTool(tool)) return upTool(i,opts);
+  if (!["road","highway","ramp","track","signal","bulldoze","busstop"].includes(tool)){ const d0=toolDef(tool), n0=d0?d0.size||1:1;
+    for (let j=0;j<n0;j++) for (let k=0;k<n0;k++) if (inBounds(x+k,y+j)&&S.tiles[idx(x+k,y+j)].rsv) return no("Cannot build here","This land is reserved for a road. Release it first."); }
   if (tool==="track") return placeRail({x,y},{x,y},opts);
   if (tool==="signal") return placeSignal(x,y,opts);
   if (c.rl && tool==="bulldoze"){ if(c.sig) delete c.sig; else { if (S.treasury < COST.bulldoze) return no("Not enough funds", "Clearing costs "+fmtMoney(COST.bulldoze)+"."); spend(COST.bulldoze); delete c.rl; delete c.sw; } selected={x,y}; selWalker=null; afterBuild(); return {ok:true}; }
@@ -2905,7 +3115,7 @@ function applyTool(x, y, opts){
     }
     const cost = roadCost("road",c);
     if (S.treasury < cost) return no("Not enough funds", (c.k===K.WATER?"A bridge tile costs ":"A road costs ")+fmtMoney(cost)+".");
-    spend(cost); S.tiles[i]={k:K.ROAD,lvl:0,dmg:0}; if(c.rl) S.tiles[i].rl=1; if(c.k===K.WATER){ S.tiles[i].br=1; if(!opts.silent&&!DIRS.some(([a,b])=>isRoad(x+a,y+b)&&S.tiles[idx(x+a,y+b)].br)) toast("Bridge","Each bridge tile costs "+fmtMoney(cost)+" plus "+fmtFull(BR_UPKEEP)+"/mo extra upkeep.","info"); }
+    spend(cost); S.tiles[i]={k:K.ROAD,lvl:0,dmg:0}; if(c.rl) S.tiles[i].rl=1; if(c.k===K.WATER){ S.tiles[i].br=1; if(c.dug) S.tiles[i].dug=1; if(!opts.silent&&!DIRS.some(([a,b])=>isRoad(x+a,y+b)&&S.tiles[idx(x+a,y+b)].br)) toast("Bridge","Each bridge tile costs "+fmtMoney(cost)+" plus "+fmtFull(BR_UPKEEP)+"/mo extra upkeep.","info"); }
     const res=done(); if(!opts.silent) suggestRamp([i],false); return res;
   }
   const b=BIZ[tool];
@@ -2983,7 +3193,7 @@ function applyTool(x, y, opts){
       spend(COST.bulldoze);
     }
     clearTile(i);
-    if(c.br){ const t=[]; fillParcel(t,parcelOf(i)); S.tiles[i]=t[i]&&t[i].k===K.WATER?t[i]:{k:K.WATER,lvl:0}; }
+    if(c.br&&c.dug) S.tiles[i]={k:K.WATER,lvl:0,lake:1,dug:1}; else if(c.br){ const t=[]; fillParcel(t,parcelOf(i)); S.tiles[i]=t[i]&&t[i].k===K.WATER?t[i]:{k:K.WATER,lvl:0}; }
     return done();
   }
   return { ok:false };
@@ -3612,7 +3822,7 @@ function renderChunk(cx,cy){
   if (!ch){ ch=chunks[key]={c:mkCanvas(CH*TS*GS,CH*TS*GS)}; }
   let sig=7;
   for (let j=-1;j<=CH;j++) for (let i=-1;i<=CH;i++){ const x=cx*CH+i, y=cy*CH+j; if (!inBounds(x,y)) continue; const c=S.tiles[idx(x,y)];
-    sig=Math.imul(sig,31)+(c.k*8+(c.lvl>0?1:0)+((c.dmg||0)>60?4:(c.dmg||0)>35?2:0)+(c.hw?128:0)+(c.rl?64:0)+(c.ramp?256:0)+(c.ov?c.ov*4096:0)+(TOUR.byTile[idx(x,y)]?16384:0)+(c.ref!==undefined?c.ref*512:0)+(c.b?strHash(c.b):0)+(c.civic?strHash(c.civic):0))|0; }
+    sig=Math.imul(sig,31)+(c.k*8+(c.lvl>0?1:0)+((c.dmg||0)>60?4:(c.dmg||0)>35?2:0)+(c.hw?128:0)+(c.rl?64:0)+(c.ramp?256:0)+(c.ov?c.ov*4096:0)+(TOUR.byTile[idx(x,y)]?16384:0)+(c.rsv?32768:0)+(c.ave?65536:0)+(c.wd?c.wd*131072:0)+(c.ref!==undefined?c.ref*512:0)+(c.b?strHash(c.b):0)+(c.civic?strHash(c.civic):0))|0; }
   if (ch.sig===sig){ ch.ver=groundVer; return ch; } ch.sig=sig;
   const g=ch.c.getContext("2d"); g.setTransform(GS,0,0,GS,0,0);
   for (let j=0;j<CH;j++) for (let i=0;i<CH;i++){
@@ -3630,7 +3840,7 @@ function renderChunk(cx,cy){
       continue;
     }
     if (c.k===K.ROAD){
-      g.drawImage(ROAD_TILES[roadMask(x,y)],px,py,TS,TS); if(c.rl) drawTrackTile(g,c,x,y,px,py);
+      g.drawImage(c.ave?aveTile(roadMask(x,y)):ROAD_TILES[roadMask(x,y)],px,py,TS,TS); if(c.rl) drawTrackTile(g,c,x,y,px,py);
       if ((c.dmg||0)>35){
         g.fillStyle="rgba(30,30,30,0.45)";
         const n=(c.dmg>60)?5:3;
@@ -3641,6 +3851,7 @@ function renderChunk(cx,cy){
     g.drawImage(IMG.grass,px,py,TS,TS);
     const v=hash2(x,y)-0.5; g.fillStyle=v>0?"rgba(255,255,230,"+(v*0.07)+")":"rgba(20,40,10,"+(-v*0.07)+")"; g.fillRect(px,py,TS,TS);
     if (c.rl){ drawTrackTile(g,c,x,y,px,py); continue; }
+    if (c.rsv){ g.drawImage(rsvTile(),px,py,TS,TS); continue; }
     if (ZONE_COL[c.k] && c.lvl===0){
       g.fillStyle=ZONE_COL[c.k]; g.fillRect(px+3,py+3,TS-6,TS-6);
       g.strokeStyle="rgba(255,255,255,0.6)"; g.lineWidth=1.5; g.setLineDash([5,4]); g.strokeRect(px+4,py+4,TS-8,TS-8); g.setLineDash([]);
@@ -3671,10 +3882,11 @@ function rawSpriteFor(c,i){
   if (c.hill) return sprite("hill","hill");
   if (c.k===K.TREE){ const v=Math.floor(hash2(i,11)*3); return sprite("tree"+v,"tree"+v,1); }
   if (c.lvl<=0) return null;
-  if (c.lvl>=4 && c.k===K.COM){ const s="tower_com"+c.lvl; return sprite(s,s); }
+  const look=lookOf(c);
+  if (look>=4 && c.k===K.COM){ const s="tower_com"+Math.min(5,look); return sprite(s,s); }
   if (c.k===K.RES) return houseVariant(i,c.lvl);
-  if (c.k===K.COM) return c.lvl<3?shopVariant(i):sprite("com3","office",1,"retail");
-  if (c.k===K.IND) return c.lvl===1?sprite("ind1","warehouse",1,"ind"):sprite("factory","@factory");
+  if (c.k===K.COM) return look<3?shopVariant(i):sprite("com3","office",1,"retail");
+  if (c.k===K.IND) return look===1?sprite("ind1","warehouse",1,"ind"):sprite("factory","@factory");
   if (c.k===K.CHURCH) return sprite("church","@church");
   if (c.k===K.BIZ) return bizSprite(BIZ[c.b],i);
   if (c.civic){ const d=CIVIC[c.civic]; return sprite("c_"+c.civic,d.style,d.size||1); }
@@ -3723,13 +3935,14 @@ function draw(){
     for (let x=xs;x<=x1;x++){
       while (ai<ag.length && (ag[ai].x/TS|0)<=x) drawAgent(ag[ai++],y);
       const i=y*GRID+x; let c=S.tiles[i];
-      if (c.k===K.GRASS){ if(c.rl) continue; const p=propFor(i); if(p) drawSprite(p,x,y); continue; }
+      if (c.k===K.GRASS){ if(c.rl||c.rsv) continue; const p=propFor(i); if(p) drawSprite(p,x,y); continue; }
       if ((c.k<K.RES && c.k!==K.TREE) || c.k===K.WILD) continue;
       let a=i, ax=x;
       if (c.ref!==undefined){ a=c.ref; c=S.tiles[a]; ax=a%GRID; const n=sizeOf(c); if (y!==((a/GRID)|0)+n-1 || x!==Math.min(ax+n-1,x1)) continue; }
       else if (sizeOf(c)>1) continue;
       const s=spriteFor(c,a); if (!s) continue;
       drawSprite(s,ax,y);
+      if (c.lvl>1 && (c.k===K.COM||c.k===K.IND)) drawLookDetails(ctx,c,s,ax*TS,(y+1)*TS,z);
       if (s.badge && (z>=BADGE_ZOOM || a===selA || a===hovA)) badgeQ.push([s.badge,ax*TS-s.ax,(y+1)*TS-s.ay]);
       if (sortLog) sortLog.push([a,x,y]);
       if ((c.dmg||0)>55 && z>=0.6){ const bx=ax*TS+50, by=y*TS+14; ctx.fillStyle="#D08A2A"; ctx.beginPath(); ctx.arc(bx,by,6,0,7); ctx.fill(); ctx.fillStyle="#fff"; ctx.fillRect(bx-1,by-4,2,5); ctx.fillRect(bx-1,by+2,2,2); }
@@ -3740,7 +3953,7 @@ function draw(){
   }
   for (let y=y0;y<=yEnd;y++) for (const w of rowBuckets[y]) if (w.tend) drawTending(w);
   // overlays
-  drawGates(); drawCoverage(); drawIncidents(); drawParcelLabels(); drawDragLine(); drawGhost();
+  drawGates(); drawCoverage(); drawIncidents(); drawParcelLabels(); drawUpgrade(); drawDragLine(); drawGhost();
   badgesDrawn=badgeQ.length;
   for (const [b,bx,by] of badgeQ) drawBadge(ctx,bx+b.x,by+b.y,b.icon,b.col,b.r);
   if (selWalker){ ctx.strokeStyle="#E3C98A"; ctx.lineWidth=2.5/z; ctx.beginPath(); ctx.arc(selWalker.x,selWalker.y-6,11,0,7); ctx.stroke(); }
@@ -4149,7 +4362,7 @@ function updateVehicles(dt){
     if(!hw&&!v.job&&ahead&&ahead.length>1&&(v.stuck||0)<2.5) for(const o of ahead){ if(o===v) continue; const od=Math.hypot(tx-o.x,ty-o.y); if((od<d||(od===d&&o.id<v.id))&&d-od<(o.type==="car"||o.type==="visitor"?20:28)){ blockedBy=true; break; } }
     if(crossClosed.size&&crossHalt(v,n,d)) continue; v.xh=0;
     if(blockedBy){ v.stuck=(v.stuck||0)+dt; continue; }
-    const s=v.speed*(v.job?S.stats.svc.fx.resp:(hw?1.9:v.type==="car"||v.type==="visitor"?slow:0.6+0.4*slow)*(v.type==="plow"?1:snowF))*dt;
+    const s=v.speed*(v.job?S.stats.svc.fx.resp:(hw?1.9:(S.tiles[n].ave?1.25:1)*(v.type==="car"||v.type==="visitor"?slow:0.6+0.4*slow))*(v.type==="plow"?1:snowF))*dt;
     if(d<=s){ v.x=tx; v.y=ty; v.t=n; v.stuck=0; if(v.type==="plow") svcStep(v);
       if(v.halts&&v.halts.includes(v.pi)){
         v.wait=0.7;
@@ -4363,7 +4576,8 @@ function drawHighwayTile(g,c,x,y,px,py){
   g.drawImage(IMG.grass,px,py,TS,TS);
   const hw=on.map((v,k)=>v&&!!S.tiles[idx(x+DIRS[k][0],y+DIRS[k][1])].hw);
   if(c.ramp){ paintRamp(g,px,py,on,hw); return; }
-  const H=hw[1]||hw[3]||c.ov===2, V=hw[0]||hw[2]||c.ov===1;
+  const H=c.wd?c.wd===1:(hw[1]||hw[3]||c.ov===2), V=c.wd?c.wd===2:(hw[0]||hw[2]||c.ov===1);
+  if(c.wd){ g.fillStyle="#45484D"; for(const k of (H?[0,2]:[1,3])) if(hw[k]) faceUp(g,px,py,k,()=>g.fillRect(-32,-32,64,8)); }
   const ramps=[0,1,2,3].filter(k=>on[k]&&!hw[k]&&!c.ov);
   // A ramp meeting the end of a highway joins it head on.
   const ends=ramps.filter(k=>(H&&!V&&(k&1))||(V&&!H&&!(k&1)));
@@ -4388,6 +4602,7 @@ function drawParcelLabels(){
 }
 let dragMode=false, dragLine=null;
 function drawDragLine(){ if(!dragLine) return;
+  if(isUpTool(tool)) return drawUpDrag();
   if(tool!=="track"){ const P=planLine(tool,dragLine.a,dragLine.b).L; if(!P.length) return; let cost=0,nb=0,no=0;
     for(const q of P){ const c=S.tiles[q.i], wet=q.act==="build"&&(c.k===K.WATER||c.br); cost+=q.cost; if(wet) nb++; if(q.act==="over") no++;
       ctx.fillStyle=q.act==="over"?"rgba(240,170,40,0.8)":wet?"rgba(70,170,230,0.7)":q.act==="no"?"rgba(163,59,50,0.5)":q.act==="build"?"rgba(62,160,80,0.55)":"rgba(240,240,240,0.3)"; ctx.fillRect(q.x*TS,q.y*TS,TS,TS); }
@@ -4904,7 +5119,7 @@ function thumbFor(c,i){
   if(!s && c.k===K.COM) s=sprite("shop","@shop");
   if(!s && c.k===K.IND) s=sprite("factory","@factory");
   if(c.rl) return railImg(c.k===K.ROAD?"cross":c.sig?"signal":"track");
-  if(c.ov) return overImg();
+  if(c.rsv) return upImg("reserve"); if(c.ave&&c.k===K.ROAD&&!c.br&&!c.stop) return upImg("ave"); if(c.ov) return overImg();
   if(c.ov) return overImg(); if(c.hw||c.ramp) return hwImg(c.hw?"hw":"ramp");
   if(!s) return c.k===K.ROAD?ASSETS.road_straight:c.k===K.WATER?ASSETS.water:ASSETS.grass;
   const raw=s.raw||s, key=Object.keys(SPRITES).find(k=>SPRITES[k]===raw); return thumb(s,key); }
@@ -4957,14 +5172,14 @@ function refreshInfo(live){
 
 
 // ---------------------------------------------------------------- toolbar
-const BUILD_CATS=[{id:"roads",name:"Roads",items:["road","res","com","ind","bulldoze","highway","ramp"]},{id:"transit",name:"Transit",items:["busstation","busstop","b_auto_repair","b_tire_shop","b_gas_station"]},{id:"rail",name:"Rail",items:["track","trainstation","freightdepot","signal","b_rail_yard"]},{id:"waterfront",name:"Water",items:["dock","marina","port"]},{id:"towers",name:"Towers",items:BIZ_LIST.filter(isLandmark).map(b=>b.id).concat("stadium")},{id:"schools",name:"Schools",items:SCHOOL_IDS.slice()},{id:"civic",name:"Civic",items:["police","fire","court","water","parksdept","dispatch","worksyard","shelter"]},{id:"parks",name:"Parks",items:["parksdept"].concat(Object.keys(AMENITIES))}]
+const BUILD_CATS=[{id:"roads",name:"Roads",items:["road","res","com","ind","bulldoze","highway","ramp","upgrade","reserve"]},{id:"transit",name:"Transit",items:["busstation","busstop","b_auto_repair","b_tire_shop","b_gas_station"]},{id:"rail",name:"Rail",items:["track","trainstation","freightdepot","signal","b_rail_yard"]},{id:"waterfront",name:"Water",items:["dig","dock","marina","port"]},{id:"towers",name:"Towers",items:BIZ_LIST.filter(isLandmark).map(b=>b.id).concat("stadium")},{id:"schools",name:"Schools",items:SCHOOL_IDS.slice()},{id:"civic",name:"Civic",items:["police","fire","court","water","parksdept","dispatch","worksyard","shelter"]},{id:"parks",name:"Parks",items:["parksdept"].concat(Object.keys(AMENITIES))}]
   .concat(BIZ_CATS.map(c=>({id:c.id,name:c.name,items:BIZ_LIST.filter(b=>b.cat===c.id).map(b=>b.id)})));
 let buildCat="roads", showLocked=false;
 function toolInfo(id){
   if (BIZ[id]){ const b=BIZ[id]; return {name:b.name,cost:b.cost,def:b,img:()=>thumb(sprite(id,b.style,b.size,b.cat),id)}; }
   if (CIVIC[id]){ const d=CIVIC[id]; return {name:d.name,cost:d.cost,def:d,img:()=>thumb(sprite("c_"+id,d.style,d.size||1),"c_"+id)}; }
   const t=TOOLS.find(t=>t.id===id);
-  const img={track:()=>railImg("track"),signal:()=>railImg("signal"),highway:()=>hwImg("hw"),ramp:()=>hwImg("ramp"),road:()=>ASSETS.road_straight,res:()=>thumb(sprite("house","@house"),"house"),com:()=>thumb(sprite("shop","@shop"),"shop"),ind:()=>thumb(sprite("factory","@factory"),"factory"),bulldoze:bullImg,busstop:()=>thumb(sprite("bus_stop","bus_stop"),"bus_stop")}[id];
+  const img={dig:waterImg,upgrade:()=>upImg("upgrade"),reserve:()=>upImg("reserve"),track:()=>railImg("track"),signal:()=>railImg("signal"),highway:()=>hwImg("hw"),ramp:()=>hwImg("ramp"),road:()=>ASSETS.road_straight,res:()=>thumb(sprite("house","@house"),"house"),com:()=>thumb(sprite("shop","@shop"),"shop"),ind:()=>thumb(sprite("factory","@factory"),"factory"),bulldoze:bullImg,busstop:()=>thumb(sprite("bus_stop","bus_stop"),"bus_stop")}[id];
   return {name:t.label,cost:t.price,img};
 }
 let _bull=null;
@@ -4974,7 +5189,7 @@ function toolBtn(id,full){
   const t=toolInfo(id), lock=!isUnlocked(id), d=t.def;
   let ex="";
   if(full&&d){ ex="<span class='ex'>"+(BIZ[id]?d.jobs+" jobs, $"+Math.round(d.wage/1000)+"k, "+d.size+"x"+d.size:"Upkeep "+fmtMoney(d.upkeep)+"/mo")+"</span>"; if(BIZ[id]) ex+="<span class='ex'>"+fxText(d)+"</span>"; else if(d.school) ex+="<span class='ex'>"+d.cap+" students, radius "+d.radius+"</span>"; else if(d.amenity) ex+="<span class='ex'>Happiness +"+d.h+", Tourism +"+d.t+"</span>"; }
-  return "<button class='tool"+(id===tool?" on":"")+(lock?" locked":"")+"' data-tool='"+id+"' aria-label='"+esc(t.name)+"'><img alt='' src='"+t.img()+"'><span class='lb'>"+esc(t.name)+"</span><span class='pr'>"+(lock?(full?unlockText(d):"Locked"):fmtMoney(t.cost))+"</span>"+ex+"</button>";
+  return "<button class='tool"+(id===tool?" on":"")+(lock?" locked":"")+"' data-tool='"+id+"' aria-label='"+esc(t.name)+"'><img alt='' src='"+t.img()+"'><span class='lb'>"+esc(t.name)+"</span><span class='pr'>"+(lock?(full?unlockText(d):"Locked"):id==="reserve"?"Free":id==="dig"?fmtMoney(t.cost)+"/tile":id==="upgrade"?"From "+fmtMoney(t.cost):fmtMoney(t.cost))+"</span>"+ex+"</button>";
 }
 function buildToolbar(){
   $("#cats").innerHTML=BUILD_CATS.map(c=>"<button role='tab' data-cat='"+c.id+"'><span>"+c.name+"</span></button>").join("");
@@ -4995,13 +5210,13 @@ function setCat(id){
 function toolbarDirty(){ if($("#cats").children.length) setCat(buildCat); }
 function setTool(id){
   if (id!=="inspect" && !isUnlocked(id)){ const t=toolInfo(id); toast("Not yet available", t.name+": "+unlockText(t.def)+".", "warn"); return; }
-  if(id!==tool){ hideGhost(); dragMode=id==="highway"||id==="track"; dragLine=null; }
+  if(id!==tool){ hideGhost(); closeUpgrade(); dragMode=id==="highway"||id==="track"||isUpTool(id); dragLine=null; }
   tool=id; syncDragBtn();
   const cur=BUILD_CATS.find(c=>c.id===buildCat), cat=(cur&&cur.items.includes(id))?cur:BUILD_CATS.find(c=>c.items.includes(id)); if(cat&&cat.id!==buildCat) setCat(cat.id);
   $$("#toolbar .tool").forEach(b=>b.classList.toggle("on", b.dataset.tool===tool));
   $("#btnInspect").classList.toggle("on",tool==="inspect");
   $("#toolhint").classList.toggle("show",tool!=="inspect");
-  if(tool!=="inspect"){ const t=toolInfo(id), b=BIZ[id]; $("#toolhintText").textContent=t.name+" | "+fmtMoney(t.cost)+(townHint(id)||(b?" | "+b.jobs+" jobs, "+b.size+"x"+b.size:"")); if(isSheet()) $("#side").classList.remove("open"); }
+  if(tool!=="inspect"){ const t=toolInfo(id), b=BIZ[id]; $("#toolhintText").textContent=isUpTool(id)?t.name+(id==="dig"?" | "+fmtMoney(DIG_COST)+"/tile | Drag or tap":id==="reserve"?" | Free":" | Drag along a road"):t.name+" | "+fmtMoney(t.cost)+(townHint(id)||(b?" | "+b.jobs+" jobs, "+b.size+"x"+b.size:"")); if(isSheet()) $("#side").classList.remove("open"); }
 }
 
 
@@ -5014,8 +5229,8 @@ function townHint(id){ const d=CIVIC[id]; const wh=worldHint(id); if(wh) return 
   if(id==="busstation") return " | Then add bus stops on roads";
   if(AUTO_SHOPS[id]) return " | Serves cars within "+AUTO_SHOPS[id].radius+" tiles";
   return ""; }
-function townRows(c,a){ return tourRows(c,a)+railRows(c,a)+worldRows(c,a)+townRows0(c,a); }
-function townNote(c,a){ return tourNote(c,a)+linkNote(c,a)+railNote(c,a)+staffNote(c,a)+worldNote(c,a)+townNote0(c,a); }
+function townRows(c,a){ return upRows(c,a)+tourRows(c,a)+railRows(c,a)+worldRows(c,a)+townRows0(c,a); }
+function townNote(c,a){ return upNote(c,a)+tourNote(c,a)+linkNote(c,a)+railNote(c,a)+staffNote(c,a)+worldNote(c,a)+townNote0(c,a); }
 function townRows0(c,a){
   const tr=S.stats.traffic;
   if(c.stop){ const rs=TOWN.routes.filter(r=>r.stops.includes(a)); return row("Routes",rs.length?rs.map(r=>r.n).join(", "):"None yet")+row("Walking reach",STOP_REACH+" tiles")+row("Upkeep",fmtFull(STOP_UPKEEP)+"/mo"); }
@@ -5147,7 +5362,7 @@ function hwImg(kind){ return keyImg("hw"+kind,g=>{ g.drawImage(IMG.grass,0,0,48,
   if(kind==="ramp"){ g.scale(0.75,0.75); paintRamp(g,0,0,[1,0,1,0],[1,0,0,0]); return; }
   g.fillStyle="#BDB6A8"; g.fillRect(3,0,42,48); g.fillStyle="#45484D"; g.fillRect(5,0,38,48); g.fillStyle="#8FA070"; g.fillRect(22.5,0,3,48);
   g.fillStyle="#EEE"; for(let y=2;y<48;y+=12){ g.fillRect(13,y,1.5,7); g.fillRect(33.5,y,1.5,7); } }); }
-const canDrag=t=>t==="road"||t==="highway"||t==="track";
+const canDrag=t=>isUpTool(t)||t==="road"||t==="highway"||t==="track";
 function setDrag(on){ dragMode=!!on; dragLine=null; syncDragBtn(); }
 function syncDragBtn(){ const b=$("#dragBtn"); b.hidden=!canDrag(tool); b.textContent=dragMode?"Drag: Build":"Drag: Pan"; b.setAttribute("aria-pressed",dragMode); b.classList.toggle("on",dragMode); }
 function worldHint(id){
@@ -5181,7 +5396,7 @@ function worldNote(c,a){
   if(c.civic&&CIVIC[c.civic].pier) return "<p class='muted'>Two docks or marinas on the same water can share a ferry route.</p>"+b("transit","Ferry routes");
   if(c.k===K.RES&&c.lvl>0){ const yard=richLot(a)?", and a backyard pool":", and a patio";
     return "<p class='muted'>"+(c.lvl===1?"Next upgrade: a front porch and a small garden.":c.lvl===2?"Has a porch and garden. Next upgrade: a garage, driveway, landscaping, and a fence.":"Fully upgraded with a porch, garage, driveway, landscaping"+yard+". Homes stay houses. Place Residential Towers from the Towers menu.")+"</p>"; }
-  if(c.k===K.COM&&c.lvl===3) return "<p class='muted'>This lot can grow into a tower once the town passes 3,000 citizens and demand and land value are high.</p>";
+  if(hasLook(c)) return "<p class='muted'>This building keeps its look at every level. Upgrades add a level badge and small details."+(c.k===K.COM&&c.lvl===3?" It can reach level 4 once the town passes 3,000 citizens and demand and land value are high.":"")+"</p>";
   if(c.hill) return "<p class='muted'>Hills can be cleared for building like woods.</p>";
   return "";
 }
@@ -5197,13 +5412,13 @@ function ferryHTML(){
 }
 function landHTML(){
   const w=S.stats.world, st=S.stats, d=FEES.port, price=parcelPrice();
-  let h="<div class='grid3'>"+stat("Land owned",S.land.owned.length+" of "+PN*PN,"parcels of 20 x 20 tiles")+stat("Next parcel",S.land.owned.length<PN*PN?fmtMoney(price):"None","Each parcel costs 25% more")+stat("Towers and landmarks",w.towers,"Grow past 3,000 citizens")+"</div>";
+  let h="<div class='grid3'>"+stat("Land owned",S.land.owned.length+" of "+PN*PN,"parcels of 20 x 20 tiles")+stat("Next parcel",S.land.owned.length<PN*PN?fmtMoney(price):"None","Each parcel costs 25% more")+stat("Top shops and landmarks",w.towers,"Shops pass level 3 after 3,000 citizens")+"</div>";
   h+="<div class='card'><h3>Buy land</h3><p class='muted'>Your town can grow east and south to 80 x 80 tiles. Tap a highlighted parcel.</p><div class='pmap'>";
   for(let p=0;p<PN*PN;p++){ const own=S.land.owned.includes(p), open=parcelOpen(p);
     h+="<button class='pcell"+(own?" own":open?" open":"")+"' data-parcel='"+p+"'"+(open?"":" disabled")+" style='background:"+(own?"#3E7A4C":WILD_COL[PMAP[p]])+"'><b>"+(own?"Owned":TERRAIN[PMAP[p]])+"</b><span>"+(own?"":open?fmtMoney(price):"Locked")+"</span></button>"; }
   h+="</div></div><div class='grid2'><div class='card'><h3>Highways</h3><table>"+row("Highway tiles",w.hw)+row("Ramps",w.ramps,w.hw&&!w.ramps?"neg":"")+row("Overpasses",w.overpasses||0)+row("Upkeep",fmtFull(w.hwUpkeep)+"/mo")+row("Homes hearing noise",WORLD.noisy)+"</table><p class='muted'>Drag to lay a straight highway. Build a road up to it and accept the ramp, or drag a road across it for an overpass.</p><div class='btnrow'><button class='btn' data-build='highway'>Build highway</button><button class='btn ghost' data-build='ramp'>Add ramp</button></div></div>";
   h+="<div class='card'><h3>Port and trade</h3><table>"+row("Ports",w.ports)+row("Shipments",w.ships+"/mo")+row("Industry and farms served",w.served)+row("Business income boost","+"+(w.tradeBoost*100).toFixed(1)+"%")+row("Port fees",fmtFull(st.rev.portFee)+"/mo")+row("Waterfront upkeep",fmtFull(w.waterUpkeep)+"/mo")+"</table>"+sliderRow("fee_port",d.name,S.fees.port,d.min,d.max,d.step,feeFmt("port",S.fees.port),d.desc+" Fair level up to "+feeFmt("port",d.soft)+", constitutional cap "+feeFmt("port",d.cap)+".")+"<div class='btnrow'><button class='btn' data-build='port'>Build port</button></div></div></div>";
-  return h+"<div class='card'><h3>Towers and landmarks</h3><p class='muted'>Level 3 shops grow to levels 4 and 5 when demand, land value, and road access are strong. Developers also build landmarks on open shop lots. Homes stay single-family houses, and Residential Towers appear only when you place one. You can place any of them from the Towers menu.</p></div>";
+  return h+"<div class='card'><h3>Towers and landmarks</h3><p class='muted'>Level 3 shops grow to levels 4 and 5 when demand, land value, and road access are strong. They keep the same look. Developers build landmarks only on vacant shop lots. Homes stay single-family houses, and Residential Towers appear only when you place one. You can place any of them from the Towers menu.</p></div>";
 }
 function bindWorld(name,range){
   const on=(id,f)=>{ const e=document.getElementById(id); if(e) e.onclick=()=>{f();refreshPanel();}; };
@@ -5219,7 +5434,7 @@ function bindWorld(name,range){
 }
 function worldKey(it,veh){
   const bt=(t,z)=>keyImg("boat"+t,g=>{ g.fillStyle="#5E8FA8"; g.fillRect(0,0,48,48); paintBoat(g,24,28,t,1,z); });
-  return "<h3>Highways and water</h3><div class='kgrid'>"+it(hwImg("hw"),"Highway","Four fast lanes. Enter only by ramp.")+it(hwImg("ramp"),"Highway ramp","Joins a highway to a normal road. Offered when a road meets a highway.")+it(overImg(),"Overpass","Carries a road over a highway. Drag a road across to build one.")+it(bridgeImg(),"Bridge","Roads over water become bridges. Boats pass underneath.")+it(veh("truck","#A8452F"),"Freight truck","Runs between industry, the port, and the map edge.")+it(bt("sail",1.6),"Pleasure boat","Sails the river, lakes, and coast.")+it(bt("ferry",1.1),"Ferry","Carries riders between docks.")+it(bt("cargo",0.65),"Cargo ship", "Trades goods through the port.")+"</div><h3>Visitors</h3><div class='kgrid'>"+it(gateImg(),"Town Entrance","A road or highway at the map edge. Tap it to name it.")+it(veh("visitor","#1FA3A8"),"Visitor car","Luggage on the roof. Tap one to read visitor thoughts.")+it(veh("tourbus",TOURBUS_COL),"Tour bus","Brings groups of visitors in by highway.")+"</div>"+linkHelp();
+  return "<h3>Highways and water</h3><div class='kgrid'>"+it(upImg("ave"),"Avenue","Upgraded road with more capacity in the same space.")+it(upImg("reserve"),"Reserved for road","Striped land held for a future road. Nothing else goes here.")+it(upImg("upgrade"),"Upgrade road","Turn a road into an avenue or a wider highway.")+it(waterImg(),"Water tool","Dig ponds, lakes, and canals, or fill water back in.")+it(hwImg("hw"),"Highway","Four fast lanes. Enter only by ramp.")+it(hwImg("ramp"),"Highway ramp","Joins a highway to a normal road. Offered when a road meets a highway.")+it(overImg(),"Overpass","Carries a road over a highway. Drag a road across to build one.")+it(bridgeImg(),"Bridge","Roads over water become bridges. Boats pass underneath.")+it(veh("truck","#A8452F"),"Freight truck","Runs between industry, the port, and the map edge.")+it(bt("sail",1.6),"Pleasure boat","Sails the river, lakes, and coast.")+it(bt("ferry",1.1),"Ferry","Carries riders between docks.")+it(bt("cargo",0.65),"Cargo ship", "Trades goods through the port.")+"</div><h3>Visitors</h3><div class='kgrid'>"+it(gateImg(),"Town Entrance","A road or highway at the map edge. Tap it to name it.")+it(veh("visitor","#1FA3A8"),"Visitor car","Luggage on the roof. Tap one to read visitor thoughts.")+it(veh("tourbus",TOURBUS_COL),"Tour bus","Brings groups of visitors in by highway.")+"</div>"+linkHelp();
 }
 
 
@@ -5313,12 +5528,13 @@ const FIXES=[
   ["An action was blocked","constitution","The city's charter limits what you can do. An amendment can add some powers."],
 ];
 function helpHTML(){
-  const tabs=[["map","Map Icons"],["ratings","Ratings"],["fix","How to Fix"],["staff","Departments"],["rail","Rail"],["tour","Visitors"]];
+  const tabs=[["map","Map Icons"],["ratings","Ratings"],["fix","How to Fix"],["staff","Departments"],["rail","Rail"],["tour","Visitors"],["roads","Roads"]];
   let h="<div class='filters' id='helpTabs' role='tablist'>"+tabs.map(([k,n])=>"<button role='tab' aria-selected='"+(k===helpTab)+"' class='btn "+(k===helpTab?"on":"ghost")+"' data-help='"+k+"'>"+n+"</button>").join("")+"</div>";
   if(helpTab==="map") return h+mapKeyHTML();
   if(helpTab==="staff") return h+staffHelp();
   if(helpTab==="rail") return h+railHelp();
   if(helpTab==="tour") return h+tourHelp();
+  if(helpTab==="roads") return h+upHelp();
   if(helpTab==="ratings") return h+"<p class='muted'>Tap any number in the top bar or any meter to learn more about it.</p><div class='grid2'>"+Object.keys(EXPLAIN).map(k=>"<div class='card'><h3>"+EXPLAIN[k].name+": "+shownVal(k)+" "+gradeTag(k)+"</h3><p class='muted'>"+EXPLAIN[k].what+" "+EXPLAIN[k].scale+"</p>"+bandsHTML(k)+"<div class='btnrow'><button class='btn ghost' data-explain='"+k+"'>More about "+EXPLAIN[k].name+"</button></div></div>").join("")+"</div>";
   return h+"<div class='grid2'>"+FIXES.map(([t,p,d])=>"<div class='card'><h3>"+t+"</h3><p class='muted'>"+d+"</p><div class='btnrow'><button class='btn ghost' data-open='"+p+"'>Open "+tabName(p)+"</button></div></div>").join("")+"</div>";
 }
@@ -6069,6 +6285,201 @@ document.addEventListener("click",e=>{ const b=e.target.closest("[data-gname],[d
   else { showPanel("city"); const c=$("#tourCard"); if(c) c.scrollIntoView(); } });
 
 
+// ---------------------------------------------------------------- v3.4.3 upgrade preview and reserve overlay
+let upPlan=null, upKind="hw";
+const AVE_TILES=[];
+function aveTile(m){
+  if(AVE_TILES[m]) return AVE_TILES[m];
+  const c=mkCanvas(128,128), g=c.getContext("2d"); g.scale(2,2); g.drawImage(IMG.grass,0,0,64,64);
+  const arms=(h,col)=>{ g.fillStyle=col; g.fillRect(32-h,32-h,2*h,2*h); if(m&1) g.fillRect(32-h,0,2*h,32); if(m&4) g.fillRect(32-h,32,2*h,32); if(m&8) g.fillRect(0,32-h,32,2*h); if(m&2) g.fillRect(32,32-h,32,2*h); };
+  arms(25,"#CFC7B6"); arms(21,"#4E5156");
+  const straight=m===5||m===10||[1,2,4,8].includes(m);
+  for(let d=0;d<4;d++) if(m&(1<<d)){ g.save(); g.translate(32,32); g.rotate(d*Math.PI/2);
+    g.fillStyle="rgba(240,240,235,0.85)"; for(const o of [-11,10]) for(const y of straight?[-30,-14]:[-31]){ g.fillRect(o,y,1.6,8); }
+    g.fillStyle="#E6C766"; const len=straight?32:12; g.fillRect(-2.6,-32,1.6,len); g.fillRect(1,-32,1.6,len); g.restore(); }
+  return AVE_TILES[m]=c;
+}
+let _rsv=null;
+function rsvTile(){ if(_rsv) return _rsv; const c=mkCanvas(128,128), g=c.getContext("2d"); g.scale(2,2);
+  g.fillStyle="rgba(245,200,70,0.16)"; g.fillRect(2,2,60,60);
+  g.save(); g.beginPath(); g.rect(3,3,58,58); g.clip(); g.strokeStyle="rgba(255,236,170,0.42)"; g.lineWidth=2.5;
+  for(let k=-64;k<64;k+=16){ g.beginPath(); g.moveTo(k,64); g.lineTo(k+64,0); g.stroke(); } g.restore();
+  g.lineWidth=2.5; g.setLineDash([8,6]); g.strokeStyle="rgba(90,60,10,0.55)"; g.strokeRect(4,4,56,56); g.strokeStyle="#FFE08A"; g.lineWidth=1.6; g.strokeRect(4,4,56,56);
+  return _rsv=c; }
+function upImg(k){ return keyImg("up_"+k,g=>{
+  if(k==="reserve"){ g.drawImage(IMG.grass,0,0,48,48); g.drawImage(rsvTile(),0,0,48,48); return; }
+  g.drawImage(aveTile(10),0,0,48,48);
+  if(k==="upgrade"){ g.fillStyle="#2F8A4C"; g.strokeStyle="#fff"; g.lineWidth=2; g.beginPath(); g.moveTo(24,6); g.lineTo(40,24); g.lineTo(30,24); g.lineTo(30,42); g.lineTo(18,42); g.lineTo(18,24); g.lineTo(8,24); g.closePath(); g.fill(); g.stroke(); } }); }
+
+function openUpgrade(a,b,kind,side){
+  const U=planUpgrade(a,b,kind||upKind,side);
+  if(!U.main.length) return blocked("Cannot build here",U.why);
+  upPlan=U; upKind=U.kind; hideGhost(); showUpBar(); return {ok:true,plan:U};
+}
+function closeUpgrade(){ upPlan=null; const b=$("#upBar"); if(b) b.hidden=true; }
+function showUpBar(){
+  const U=upPlan, b=$("#upBar"); if(!U) return;
+  const pl=(n,w)=>n+" "+w+(n===1?"":"s");
+  let t="";
+  if(U.why) t="<div class='upwarn'>"+esc(U.why)+"</div>";
+  else {
+    t="<div><b>"+(U.kind==="ave"?"Avenue":"Highway")+", "+pl(U.tiles.length,"tile")+": "+fmtMoney(U.build)+"</b>"+(U.ramps.length?" + "+pl(U.ramps.length,"ramp")+" "+fmtMoney(U.rampCost):"")+"</div>";
+    if(U.buys.length) t+="<div class='upwarn' id='upBuy'>Buyout of "+U.buys.length+(U.buys.length>1?" properties":" property")+": "+fmtMoney(U.buy)+". The Fifth Amendment requires fair payment: market value plus 20%. Forced buyouts lower Trust.</div>";
+    const ex=[]; if(U.lost) ex.push(pl(U.lost,"building")+" will lose road access"); if(U.stops) ex.push(pl(U.stops,"bus stop")+" removed"); if(U.kept) ex.push("rail crossing stays a road");
+    if(ex.length) t+="<div class='upwarn'>"+ex.join(", ")+".</div>";
+  }
+  const short=!U.why&&S.treasury<U.cost; if(short) t+="<div class='upwarn'>Not enough money in the treasury.</div>";
+  const tab=(k,l)=>"<button class='btn"+(U.kind===k?" on":" ghost")+"' aria-pressed='"+(U.kind===k)+"' data-up='"+k+"'>"+l+"</button>";
+  b.innerHTML=t+"<div class='uprow'>"+tab("ave","Avenue")+tab("hw","Highway")+(U.kind==="hw"?"<button class='btn ghost' data-up='flip'>Switch side</button>":"")
+    +(U.why||short?"":"<button class='btn"+(U.buy?" red":"")+"' id='upYes' data-up='yes'>"+(U.buy?"Buy out and build ":"Build ")+fmtMoney(U.cost)+"</button>")+"<button class='btn ghost' id='upNo' data-up='no'>Cancel</button></div>";
+  b.hidden=false;
+  const y=(((U.a/GRID)|0)*TS+32)*cam.z+cam.y, top=y>viewH*0.45; b.classList.toggle("top",top);
+  // Slide the map so the preview is not hidden behind the bar.
+  const r=b.getBoundingClientRect(), m=$("#map").getBoundingClientRect(), edge=top?r.bottom-m.top+110*cam.z:r.top-m.top-90*cam.z;
+  if(top?y<edge:y>edge){ cam.y+=edge-y; clampCam(); }
+}
+function paintPlan(U){
+  const f=(i,col)=>{ ctx.fillStyle=col; ctx.fillRect((i%GRID)*TS,((i/GRID)|0)*TS,TS,TS); };
+  for(const i of U.tiles){ const c=S.tiles[i];
+    if(U.kind==="ave"){ ctx.globalAlpha=0.75; ctx.drawImage(aveTile(roadMask(i%GRID,(i/GRID)|0)),(i%GRID)*TS,((i/GRID)|0)*TS,TS,TS); ctx.globalAlpha=1; f(i,"rgba(70,170,230,0.35)"); }
+    else f(i,isOccupiedPrivate(S.tiles[anchorOf(i)])?"rgba(230,120,30,0.7)":"rgba(40,44,52,0.7)"); }
+  if(U.kind==="hw"){ ctx.fillStyle="rgba(255,255,255,0.8)"; for(const i of U.tiles) for(let k=6;k<64;k+=20){ const x=(i%GRID)*TS,y=((i/GRID)|0)*TS; if(U.ax) ctx.fillRect(x+k,y+31,11,3); else ctx.fillRect(x+31,y+k,3,11); } }
+  for(const i of U.ramps) f(i,"rgba(80,210,110,0.75)");
+  for(const i of U.bad) f(i,"rgba(200,40,40,0.8)");
+}
+function drawUpgrade(){
+  if(upPlan&&upPlan.water) return drawWaterPlan();
+  if(upPlan){ paintPlan(upPlan); const i=upPlan.main[0]; if(!upPlan.why) mapLabel("Upgrade "+fmtMoney(upPlan.cost),((i%GRID))*TS,(((i/GRID)|0)-(upPlan.side===0?1:0))*TS); }
+}
+function drawUpDrag(){
+  if(tool==="dig") return drawWaterDrag();
+  const {a,b}=dragLine; const L=lineTiles(a,b); if(!L.length) return; const A=idx(L[0][0],L[0][1]), B=idx(L[L.length-1][0],L[L.length-1][1]);
+  if(tool==="reserve"){ const on=!S.tiles[A].rsv; let n=0;
+    for(const [x,y] of L){ const c=S.tiles[idx(x,y)], ok=on?canReserve(c)&&!c.rsv:!!c.rsv; if(ok) n++; ctx.fillStyle=ok?(on?"rgba(240,190,60,0.6)":"rgba(163,59,50,0.55)"):"rgba(240,240,240,0.2)"; ctx.fillRect(x*TS,y*TS,TS,TS); }
+    mapLabel((on?"Reserve ":"Release ")+n+" tiles, free",L[L.length-1][0]*TS,L[L.length-1][1]*TS); return; }
+  const U=planUpgrade(A,B,upKind); paintPlan(U);
+  mapLabel(U.why?"Cannot upgrade here":(U.kind==="ave"?"Avenue ":"Highway ")+fmtMoney(U.cost),L[L.length-1][0]*TS,L[L.length-1][1]*TS);
+}
+function upTool(i,opts){
+  if(tool==="dig") return openWater([i],i,opts);
+  const c=S.tiles[i];
+  if(tool==="reserve") return paintReserve(pt(i),pt(i),opts);
+  if(!plainRoad(c)){ const w=c.hw?"This is already a highway.":"Tap or drag along a normal road to upgrade it."; return opts.silent?{ok:false,reason:w}:blocked("Cannot build here",w); }
+  const r=roadRun(i,true);
+  if(opts.silent) return applyUpgrade(planUpgrade(r.a,r.b,opts.kind||"hw",opts.side),opts);
+  return openUpgrade(r.a,r.b);
+}
+function upLine(t,a,b,opts){
+  if(t==="dig") return waterLine(a,b,opts);
+  if(t==="reserve") return paintReserve(a,b,opts);
+  const L=lineTiles(a,b); if(!L.length) return {ok:false}; const A=idx(L[0][0],L[0][1]), e=L[L.length-1], B=idx(e[0],e[1]);
+  return opts&&opts.silent?applyUpgrade(planUpgrade(A,B,opts.kind||"hw",opts.side),opts):openUpgrade(A,B);
+}
+function upRows(c,a){ return waterRows(c,a)+(c.k===K.ROAD&&c.ave&&!c.hw?row("Lanes","4")+row("Avenue upkeep","+"+fmtFull(AVE_UPKEEP)+"/mo"):""); }
+function upNote(c,a){
+  if(c.k===K.WATER) return waterNote(c,a);
+  if(c.rsv) return "<p class='muted'>This land is reserved for a future road. Nothing can be built or grow here except roads.</p><div class='btnrow'><button class='btn ghost' data-rsv='off:"+a+"'>Release land</button></div>";
+  if(!plainRoad(c)) return "";
+  const r=roadRun(a,false), p=(r.ax+1)%2; let free=0,held=0;
+  for(const [x,y] of lineTiles(pt(r.a),pt(r.b))) for(const d of [p,p+2]){ const q=tileAt(idx(x,y),d); if(q<0) continue; const s=S.tiles[q]; if(s.rsv) held++; else if(canReserve(s)) free++; }
+  return "<div class='btnrow'><button class='btn' data-upopen='"+a+"'>Upgrade road</button>"+(free?"<button class='btn ghost' data-rsv='sides:"+a+"'>Reserve both sides</button>":"")+(held?"<button class='btn ghost' data-rsv='clear:"+a+"'>Release sides</button>":"")+"</div>";
+}
+document.addEventListener("click",e=>{ const b=e.target.closest("[data-up],[data-upopen],[data-rsv]"); if(!b) return;
+  if(b.dataset.upopen!==undefined){ const r=roadRun(+b.dataset.upopen,true); $("#side").classList.remove("open"); openUpgrade(r.a,r.b); return; }
+  if(b.dataset.rsv){ const [k,v]=b.dataset.rsv.split(":"), i=+v; if(k==="off"){ setReserve(i,false); afterBuild(); } else reserveSides(i,k==="sides"); return; }
+  const U=upPlan, k=b.dataset.up; if(!U) return;
+  if(k==="no") closeUpgrade(); else if(k==="yes"){ if(applyUpgrade(U).ok) closeUpgrade(); } else if(k==="flip") openUpgrade(U.a,U.b,"hw",(U.side+2)%4); else openUpgrade(U.a,U.b,k); });
+function upHelp(){ const C=[["Upgrading roads","Choose Upgrade in the Roads menu, then tap a road or drag along it. You can also select a road and tap Upgrade road. A preview shows the cost, and nothing is built until you confirm."],
+  ["Avenues","An avenue costs "+fmtMoney(AVE_COST)+" per tile and fits in the same space. It carries twice the traffic, cars move a little faster, and buildings, bus stops, bridges, and rail crossings keep working."],
+  ["Highways","A highway upgrade widens the road into the tiles on one side. Each tile costs "+fmtMoney(HW_COST)+", or "+fmtMoney(HW_COST+BR_HW_COST)+" over water. Ramps are added for "+fmtMoney(RAMP_COST)+" each to keep side roads connected. Buildings cannot face a highway directly. A highway that reaches the map edge brings more visitors."],
+  ["Reserving land","The Reserve Land tool is free. Tap or drag over open land to hold it for a future road. Nothing else can be built or grow there. Tap it again, or drag from a reserved tile, to release it. Select a road to reserve both sides at once."],
+  ["Buying out owners","If homes or businesses stand where a highway needs to go, the city must pay for them. Under the Fifth Amendment, private property can be taken for public use only with fair payment. The owner receives market value plus 20%. Forced buyouts lower Trust a little. Using reserved or empty land has no penalty."],
+  ["Shaping water","Choose the Water Tool in the Water menu. Drag a line for a canal or river, or drag a box for a pond or lake. Tap or drag again to add more before you confirm. Digging costs "+fmtMoney(DIG_COST)+" per tile. Start on water, or choose Fill, to turn water back into land for "+fmtMoney(FILL_COST)+" per tile."],
+  ["Living with new water","Roads and track crossing new water get a bridge automatically, so entrances stay open. Docks, ferries, and boats use new water once it connects to other water or is at least "+POND_MIN+" tiles. Homes within "+SHORE_REACH+" tiles are worth "+Math.round(SHORE_VALUE*100)+"% more, and waterfront homes and parks raise Happiness. Buildings in the way need the same buyout."],
+  ["Buildings keep their look","Every building keeps the same shape at every level. Upgraded shops and factories show a numbered level badge, planters, lights, and later a small flag and gold trim. To add a tower, place one from the Towers menu."]];
+  return "<div class='grid2'>"+C.map(([t,d])=>"<div class='card'><h3>"+t+"</h3><p class='muted'>"+d+"</p></div>").join("")+"</div>"; }
+FIXES.push(["No room to widen a road","city","Reserve land beside important roads early. Where buildings are already there, upgrade to an avenue or buy out the owners."]);
+
+
+// ---------------------------------------------------------------- v3.4.3 water tool preview and upgrade details
+const waterMode=i=>wetTile(S.tiles[i])?"fill":"dig";
+const waterImg=()=>keyImg("dig",g=>{ g.drawImage(IMG.grass,0,0,48,48); g.save(); g.beginPath(); g.ellipse(22,28,19,14,0,0,7); g.clip(); g.drawImage(IMG.water,0,0,48,48); g.restore();
+  g.strokeStyle="#E9DDB8"; g.lineWidth=2.5; g.beginPath(); g.ellipse(22,28,19,14,0,0,7); g.stroke();
+  g.strokeStyle="#fff"; g.lineWidth=2; g.beginPath(); g.moveTo(12,27); g.quadraticCurveTo(16,23,20,27); g.quadraticCurveTo(24,31,28,27); g.stroke();
+  g.fillStyle="#2F8A4C"; g.beginPath(); g.arc(38,10,9,0,7); g.fill(); g.stroke(); g.fillStyle="#fff"; g.fillRect(33,8.8,10,2.4); g.fillRect(36.8,5,2.4,10); });
+function extendWater(list,start){ const cur=upPlan&&upPlan.water?upPlan:null; const W=planWater(cur?cur.sel.concat(list):list,cur?cur.mode:waterMode(start)); W.water=true; return W; }
+function openWater(list,start,opts){
+  opts=opts||{};
+  if(opts.silent) return applyWater(planWater(list,opts.mode||waterMode(start)),opts);
+  const W=extendWater(list,start);
+  if(!W.tiles.length&&!upPlan) return blocked("Cannot build here",W.why);
+  const fresh=!upPlan; upPlan=W; hideGhost(); showWaterBar(fresh); return {ok:true,plan:W};
+}
+function waterLine(a,b,opts){ const L=rectTiles(a,b); if(!L.length) return {ok:false}; return openWater(L,idx(clamp(a.x,0,GRID-1),clamp(a.y,0,GRID-1)),opts); }
+function showWaterBar(fresh){
+  const W=upPlan, b=$("#upBar"), dig=W.mode==="dig", n=W.tiles.length;
+  let t="";
+  if(W.why) t="<div class='upwarn'>"+esc(W.why)+"</div>";
+  else {
+    t="<div><b>"+(dig?"Dig water":"Fill in land")+", "+n+(n===1?" tile":" tiles")+" x "+fmtMoney(dig?DIG_COST:FILL_COST)+": "+fmtMoney(W.build)+"</b></div>";
+    if(W.bridges) t+="<div>+ "+W.bridges+(W.bridges===1?" bridge tile ":" bridge tiles ")+fmtMoney(W.brCost)+" to keep crossings open</div>";
+    if(W.buys.length) t+="<div class='upwarn' id='upBuy'>Buyout of "+W.buys.length+(W.buys.length>1?" properties":" property")+": "+fmtMoney(W.buy)+". The Fifth Amendment requires fair payment: market value plus 20%. Forced buyouts lower Trust.</div>";
+    t+="<div>"+(W.note?esc(W.note)+" ":"")+"Tap or drag to add more.</div>";
+  }
+  const short=!W.why&&S.treasury<W.cost; if(short) t+="<div class='upwarn'>Not enough money in the treasury.</div>";
+  const tab=(k,l)=>"<button class='btn"+(W.mode===k?" on":" ghost")+"' aria-pressed='"+(W.mode===k)+"' data-wet='"+k+"'>"+l+"</button>";
+  b.innerHTML=t+"<div class='uprow'>"+tab("dig","Dig")+tab("fill","Fill")+(W.why||short?"":"<button class='btn"+(W.buy?" red":"")+"' id='upYes' data-wet='yes'>"+(W.buy?"Buy out and dig ":dig?"Dig ":"Fill ")+fmtMoney(W.cost)+"</button>")+"<button class='btn ghost' id='upNo' data-wet='no'>Cancel</button></div>";
+  b.hidden=false;
+  if(!fresh) return;
+  let y0=GRID,y1=0; for(const i of W.sel){ const y=(i/GRID)|0; if(y<y0)y0=y; if(y>y1)y1=y; }
+  const hi=y0*TS*cam.z+cam.y, lo=(y1+1)*TS*cam.z+cam.y, top=(hi+lo)/2>viewH*0.45; b.classList.toggle("top",top);
+  const r=b.getBoundingClientRect(), m=$("#map").getBoundingClientRect();
+  if(top){ const e=r.bottom-m.top+44; if(hi<e){ cam.y+=e-hi; clampCam(); } } else { const e=r.top-m.top-24; if(lo>e){ cam.y+=e-lo; clampCam(); } }
+}
+function paintWater(W){
+  const on=new Set(W.tiles), dig=W.mode==="dig";
+  for(const i of W.tiles){ const x=(i%GRID)*TS,y=((i/GRID)|0)*TS,c=S.tiles[i];
+    ctx.globalAlpha=0.7; ctx.drawImage(dig?IMG.water:IMG.grass,x,y,TS,TS); ctx.globalAlpha=1;
+    ctx.fillStyle=isOccupiedPrivate(S.tiles[anchorOf(i)])?"rgba(230,120,30,0.7)":dig&&(c.k===K.ROAD||c.rl)?"rgba(240,190,60,0.6)":dig?"rgba(60,170,240,0.3)":"rgba(170,130,70,0.45)"; ctx.fillRect(x,y,TS,TS);
+    ctx.fillStyle="#fff"; const e=(d)=>{ const q=tileAt(i,d); return q<0||!on.has(q); };
+    if(e(0)) ctx.fillRect(x,y,TS,3); if(e(2)) ctx.fillRect(x,y+TS-3,TS,3); if(e(3)) ctx.fillRect(x,y,3,TS); if(e(1)) ctx.fillRect(x+TS-3,y,3,TS); }
+  ctx.fillStyle="rgba(200,40,40,0.6)"; for(const i of W.bad) ctx.fillRect((i%GRID)*TS,((i/GRID)|0)*TS,TS,TS);
+}
+const waterLabel=W=>W.why?(W.mode==="dig"?"Cannot dig here":"Cannot fill here"):(W.mode==="dig"?"Dig ":"Fill ")+fmtMoney(W.cost);
+function drawWaterPlan(){ const W=upPlan; paintWater(W); if(dragLine) return; let i=W.sel[0]; for(const q of W.sel) if(q<i) i=q; mapLabel(waterLabel(W),(i%GRID)*TS,((i/GRID)|0)*TS); }
+function drawWaterDrag(){ const {a,b}=dragLine, s=idx(clamp(a.x,0,GRID-1),clamp(a.y,0,GRID-1)), W=extendWater(rectTiles(a,b),s); paintWater(W); mapLabel(waterLabel(W),b.x*TS,b.y*TS); }
+document.addEventListener("click",e=>{ const b=e.target.closest("[data-wet]"); if(!b||!upPlan||!upPlan.water) return; const k=b.dataset.wet, W=upPlan;
+  if(k==="no") closeUpgrade(); else if(k==="yes"){ if(applyWater(W).ok) closeUpgrade(); } else { upPlan=planWater(W.sel,k); upPlan.water=true; showWaterBar(false); } });
+function waterRows(c,a){
+  if(shoreUplift(c,a)) return row("Waterfront","+"+Math.round(SHORE_VALUE*100)+"% value","pos");
+  if(c.civic&&CIVIC[c.civic]&&CIVIC[c.civic].amenity&&nearShore(a)) return row("Waterfront","+1 Happiness","pos");
+  return "";
+}
+function waterNote(c,a){ return c.k===K.WATER&&c.dug&&!c.rl?"<p class='muted'>Homes and parks within "+SHORE_REACH+" tiles get a waterfront boost. "+(pondFlag[a]?"Boats need at least "+POND_MIN+" connected water tiles.":"Boats can use this water.")+"</p>":""; }
+
+// Upgrade details drawn over the unchanged sprite.
+const LOOKBOX=new Map();
+function lookBox(s){ let b=LOOKBOX.get(s); if(b) return b; const c=s.c,k=c.width/s.w,d=c.getContext("2d").getImageData(0,0,c.width,c.height).data; let x0=c.width,x1=0,y0=c.height,y1=0;
+  for(let y=0;y<c.height;y+=2) for(let x=0;x<c.width;x+=2) if(d[(y*c.width+x)*4+3]>150){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
+  b={x0:x0/k,x1:x1/k,y0:y0/k-s.ay,y1:y1/k-s.ay}; LOOKBOX.set(s,b); return b; }
+function drawLookDetails(g,c,s,X,Y,z){
+  const L=c.lvl; if(L<2) return; const b=lookBox(s), w=b.x1-b.x0, h=b.y1-b.y0, base=Y+Math.min(-3,b.y1-2);
+  const dot=(x,y,r,col)=>{ g.fillStyle=col; g.beginPath(); g.arc(x,y,r,0,7); g.fill(); };
+  if(z>=0.6){
+    // level 2: planters
+    for(const f of [0.14,0.62]){ const x=X+b.x0+w*f; g.fillStyle="#7A5A3C"; g.fillRect(x-5,base-2,10,3.5); dot(x-2.5,base-3,2.6,"#4C7A34"); dot(x+2,base-3,2.6,"#5E8C3E"); dot(x,base-4,1.1,"#F06A7A"); }
+    // level 3: warm lights
+    if(L>=3){ const ly=Y+b.y0+h*0.62; for(let k=0;k<5;k++){ const x=X+b.x0+w*(0.16+k*0.13), y=ly+(k%2?1.2:0); dot(x,y,2.6,"rgba(255,214,110,0.4)"); dot(x,y,1.3,"#FFE9A0"); } }
+    // level 4: a small rooftop flag inside the roofline
+    if(L>=4){ const x=X+b.x0+w*0.4, y=Y+b.y0+h*0.3; g.fillStyle="#F4F0E6"; g.fillRect(x,y-10,1.3,11); g.fillStyle="#C6A15B"; g.beginPath(); g.moveTo(x+1.3,y-10); g.lineTo(x+9,y-7.5); g.lineTo(x+1.3,y-5); g.fill(); }
+    // level 5: gold trim
+    if(L>=5){ g.fillStyle="#E3C060"; g.fillRect(X+b.x0+w*0.12,Y+b.y0+h*0.62-5,w*0.6,1.8); }
+  }
+  if(z>=0.45){ const x=X+56,y=Y-8; dot(x,y,6.5,L>=4?"#8A5A12":"#1B2A41"); g.strokeStyle="#E3C98A"; g.lineWidth=1.4; g.beginPath(); g.arc(x,y,6.5,0,7); g.stroke();
+    g.fillStyle="#fff"; g.font="700 10px sans-serif"; g.textAlign="center"; g.fillText(String(L),x,y+3.5); g.textAlign="start"; }
+}
+
+
 // ---------------------------------------------------------------- toasts
 let alertTimer = null;
 function toast(title, text, kind, isBlocked){
@@ -6239,14 +6650,14 @@ function applyLoaded(obj){
     const d=blankState(scenarioById(s.scenario));
     for (const k of ["events","staff","fees", "research","funding","powers", "transit","rec","land","ferry","svc","rail","tour"]) S[k]=Object.assign(d[k],s[k]||{});
     rng = mulberry32((S.seed||1) + S.month*7919);
-    capHomes(S.tiles);
+    capHomes(S.tiles); S.looks=s.looks; freezeLooks(S);
     recompute(false);
   }catch(e){ S=prev; recompute(false); return false; }
   started=true; afterLoad(); setSpeed(0); refreshPanel();
   $("#endmodal").classList.remove("open"); $("#picker").classList.remove("open");
   return true;
 }
-function afterLoad(){ hideGhost(); railPick=null; showRail=false; deptTab="all"; ferryPick=null; dragLine=null; selected=null; clearNotes(); helpTab="map"; lastCtl=null; routePick=null; showRoutes=false; $("#firstTip").classList.remove("show"); groundDirty=true; $$(".meter").forEach(m=>m._base=undefined); resetWalkers(); updateTicker(); toolbarDirty(); setTool("inspect"); renderTop(); refreshInfo(false); checkRepairTip(); }
+function afterLoad(){ hideGhost(); closeUpgrade(); railPick=null; showRail=false; deptTab="all"; ferryPick=null; dragLine=null; selected=null; clearNotes(); helpTab="map"; lastCtl=null; routePick=null; showRoutes=false; $("#firstTip").classList.remove("show"); groundDirty=true; $$(".meter").forEach(m=>m._base=undefined); resetWalkers(); updateTicker(); toolbarDirty(); setTool("inspect"); renderTop(); refreshInfo(false); checkRepairTip(); }
 function loadFrom(key){ try { const raw = localStorage.getItem(key); if (!raw) return false; return applyLoaded(JSON.parse(raw)); } catch(e){ return false; } }
 function exportSave(){
   const text = serialize();
@@ -6361,7 +6772,7 @@ window.GT = {
   startFire:(x,y)=>{const f=startFire(x===undefined?undefined:idx(x,y)); return f?f.id:null;}, fires:()=>svc().fires.map(f=>Object.assign({},f)),
   medCall:(x,y)=>{const m=medCall(x===undefined?undefined:idx(x,y)); return m?m.id:null;}, medAnswered:()=>medAnswered,
   startSnow, startOutage, plowed:()=>plowed.size,
-  version: SAVE_VERSION, release:"3.4.2", gates:()=>TOUR.gates.map(g=>({i:g.i,x:g.i%GRID,y:(g.i/GRID)|0,d:g.d,hw:g.hw,open:g.open,name:gateName(g),visitors:g.visitors,traffic:g.traffic})), nameGate, visitLog:()=>Object.assign({},visitLog), rampOffer:()=>ghost, buildRamp:i=>buildRamp(i,{silent:true}),
+  version: SAVE_VERSION, release:"3.4.3", planUpgrade:(x0,y0,x1,y1,kind,side)=>planUpgrade(idx(x0,y0),idx(x1,y1),kind,side), upgrade:(x0,y0,x1,y1,kind,side)=>applyUpgrade(planUpgrade(idx(x0,y0),idx(x1,y1),kind,side),{silent:true}), reserve:(x0,y0,x1,y1,on)=>paintReserve({x:x0,y:y0},{x:x1,y:y1},{silent:true,on}), upgradePreview:()=>upPlan, planWater:(x0,y0,x1,y1,mode)=>planWater(rectTiles({x:x0,y:y0},{x:x1,y:y1}),mode||"dig"), shapeWater:(x0,y0,x1,y1,mode)=>applyWater(planWater(rectTiles({x:x0,y:y0},{x:x1,y:y1}),mode||"dig"),{silent:true}), gates:()=>TOUR.gates.map(g=>({i:g.i,x:g.i%GRID,y:(g.i/GRID)|0,d:g.d,hw:g.hw,open:g.open,name:gateName(g),visitors:g.visitors,traffic:g.traffic})), nameGate, visitLog:()=>Object.assign({},visitLog), rampOffer:()=>ghost, buildRamp:i=>buildRamp(i,{silent:true}),
   addLine, setLine, removeLine, autoLines, setSwitch, autoSwitches, railOverlay:on=>{showRail=!!on;},
   rail:()=>({tiles:RAIL.tiles.length,signals:RAIL.signals.slice(),junctions:RAIL.junctions.slice(),crossings:RAIL.crossings.slice(),stops:RAIL.stops.slice(),lines:RAIL.lines.map(l=>({id:l.id,kind:l.kind,run:l.run,col:l.col,ok:!!l.legs,riders:l.riders,loads:l.loads}))}),
   trains:()=>trains.map(t=>({id:t.id,line:t.line,state:t.state,s:t.s,trips:t.trips,tiles:t.state==="run"?t.p.slice(tailOf(t),headOf(t)+1):[]})),
