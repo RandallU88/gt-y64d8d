@@ -312,6 +312,9 @@ table.fin th,table.fin td{padding:4px 5px;} table.fin td.n{font-size:13px;}
 #rampOffer{position:absolute;left:10px;bottom:64px;max-width:calc(100% - 80px);display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:var(--gt-navy-deep);color:var(--gt-text-on-navy);border:2px solid #7CF0A0;border-radius:10px;padding:6px 8px;font-weight:600;z-index:4;}
 #rampOffer[hidden]{display:none;}
 #rampOffer.top{bottom:auto;top:10px;max-width:calc(100% - 124px);} #toolhint.show~#rampOffer.top{top:70px;}
+
+#gateInput{width:100%;min-height:44px;border:2px solid var(--gt-brass);border-radius:8px;padding:0 12px;background:#fff;color:#1B2A41;margin-bottom:10px;font-size:16px;-webkit-user-select:text;user-select:text;box-sizing:border-box;}
+.gate{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:6px 0;border-top:1px solid rgba(0,0,0,.1);} .gate .btnrow{margin:0;}
 </style><style>
 #gt-draft-preview{position:fixed;left:6px;top:6px;box-sizing:border-box;height:20px;padding:0 8px;margin:0;border:1px solid #C6A15B;border-radius:999px;background:rgba(17,28,46,.88);color:#F4EFE6;font:600 11px/18px "Source Sans 3",sans-serif;white-space:nowrap;pointer-events:none;user-select:none;-webkit-user-select:none;z-index:1000;}
 </style></head><body><div id="app">
@@ -458,7 +461,7 @@ const ICONS={"liberty": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3d
    before they take effect. Blocked actions change nothing and explain why.
    ============================================================================ */
 
-const SAVE_VERSION = 7; // 7 = v3.4
+const SAVE_VERSION = 8; // 8 = v3.4.2
 const GRID = 80, CORE = 40, PARCEL = 20;
 const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 const BASE_HH = 62000;
@@ -846,7 +849,7 @@ function blankState(sc){
     households: 0, happiness: 62, clean: 85, rating: 500,
     staff: { police:2, crew:1, inspector:1, sanitation:2, grounds:0 }, rec:blankRec(),
     fees: {}, research: { budget:6000, points:0, focus:"all" },
-    unlocked: {}, ledger: [], capex: 0, awards: [], lastAmenity: null, migAcc: 0, transit:blankTransit(), edu:50, carWear:20, grantTrust:0, land:blankLand(), ferry:blankFerry(), svc:blankSvc(), rail:blankRail(),
+    unlocked: {}, ledger: [], capex: 0, awards: [], lastAmenity: null, migAcc: 0, transit:blankTransit(), edu:50, carWear:20, grantTrust:0, land:blankLand(), ferry:blankFerry(), svc:blankSvc(), rail:blankRail(), tour:blankTour(),
   };
   for (const f in FEES) st.fees[f] = FEES[f].def;
   for (const k in NEW_STAFF) st.staff[k]=0;
@@ -864,6 +867,7 @@ function newGame(scId){
   recompute(true);
   S.happiness = S.stats.happyTarget;
   S.rating = computeRating();
+  recompute(false);
   addNews("Welcome to Liberty Falls. " + (sc.sandbox ? "Sandbox mode: build freely." : "Scenario: "+sc.name+"."));
   return st;
 }
@@ -887,7 +891,7 @@ function generateTown(st){
     if (t[idx(x,y)].k===K.GRASS) setTile(t,x,y,{k:K.TREE});
   }
   const road=(x,y)=>setTile(t,x,y,{k:K.ROAD,dmg:5});
-  for (let x=4;x<=CORE-6;x++) road(x,18);
+  for (let x=0;x<=CORE-6;x++) road(x,18);
   for (let y=4;y<=34;y++) road(18,y);
   for (let i=12;i<=24;i++){ road(i,12); road(i,24); road(12,i); road(24,i); }
   for (let x=6;x<=12;x++) road(x,24);
@@ -1058,8 +1062,8 @@ function recompute(initial){
   const laborForce = households*1.25;
   let staffN = 0; for (const k in STAFF) staffN += S.staff[k]||0;
   jobs += civicCount.hall*20 + civicCount.police*18*S.funding.police + civicCount.fire*14*S.funding.fire + SCHOOL_IDS.reduce((a,k)=>a+civicCount[k]*CIVIC[k].jobs,0)*S.funding.schools + civicCount.busstation*12 + civicCount.court*12 + civicCount.water*8 + staffN;
-  const employment = laborForce>0 ? clamp(jobs/laborForce, 0, 1.3) : 1;
-  const unemployment = clamp(1 - Math.min(1, employment), 0, 1);
+  let employment = laborForce>0 ? clamp(jobs/laborForce, 0, 1.3) : 1;
+  let unemployment = clamp(1 - Math.min(1, employment), 0, 1);
   const roadCoverage = developed ? roadAdj/developed : 1;
   const roadCondition = roads ? roadCondSum/roads : 100;
   const bldgCondition = condN ? condSum/condN : 100;
@@ -1093,6 +1097,11 @@ function recompute(initial){
   const econFreedom = clamp(100 - 0.75*S.regulation - 6*lic - (S.policies.rentControl?25:0) - Math.max(0,S.fees.permits-400)/50, 0, 100);
   const perK = Math.max(0.8, population/1000);
   const patrol = clamp(S.staff.police/(perK*1.5), 0, 1.5);
+  const tourScore = fx.t + amenT;
+  const hotelDrag = 1 - Math.max(0,S.fees.hotel-3)*0.05;
+  const tour = computeTour(P,{base:(tourScore*40 + 100) * (0.5+S.happiness/100) * hotelDrag, cong:tr.congestion, jobs, labor:laborForce});
+  // Residents who find work out of town ease local unemployment.
+  if (laborForce>0 && jobs<laborForce && tour.outbound>0){ employment = clamp((jobs+Math.min(tour.outbound,(laborForce-jobs)*0.5))/laborForce,0,1.3); unemployment = clamp(1-Math.min(1,employment),0,1); }
   let crime = 46 + 30*unemployment + 10*clamp(population/6000,0,1) - 18*Math.min(1,policeCoverage)*S.funding.police - 10*patrol
     - 6*S.funding.courts*(civicCount.court?1:0.3) - (S.policies.surveillance?10:0) + (S.events.crimeWave||0) + clamp(fx.k*0.5/Math.sqrt(Math.max(1,perK)),-4,15);
   crime = clamp(crime, 2, 95);
@@ -1110,11 +1119,11 @@ function recompute(initial){
   const targetBiz = 90000 * clamp(prod*1.05, 0.3, 1.4) * (0.7 + 0.3*econFreedom/100) * (S.events.factory ? 1.08 : 1) * (1+wd.tradeBoost+sv.port+rl.boost);
   const landFactor = (0.6 + 0.8*m.prosperity/100) * (1 - 0.3*crime/100);
   const assessed = value * landFactor;
-  const tourScore = fx.t + amenT;
-  const hotelDrag = 1 - Math.max(0,S.fees.hotel-3)*0.05;
-  const tourists = Math.round((tourScore*40 + 100) * (0.5+S.happiness/100) * hotelDrag * (1-crime/200));
+  const cf=1-crime/200; tour.byRoad=Math.round(tour.byRoad*cf); tour.byOther=Math.round(tour.byOther*cf); tour.total=tour.byRoad+tour.byOther;
+  for (const g of TOUR.gates){ g.visitors=Math.round(g.visitors*cf); g.traffic=Math.round(g.traffic*cf); } for (const q of tour.top) q.visitors=Math.round(q.visitors*cf);
+  const tourists = tour.total;
   const custRatio = custNeed ? clamp((population + tourists*0.8)/custNeed, 0, 1.5) : 1.5;
-  const staffing = jobs ? clamp(laborForce*1.1/jobs, 0, 1) : 1;
+  const staffing = jobs ? clamp((laborForce*1.1+tour.inbound)/jobs, 0, 1) : 1;
   const pollution = clamp(fx.d*1.6 / Math.sqrt(Math.max(1,perK)), 0, 100);
   Object.assign(st, { households, capacity, vacancy:capacity-households, businesses, jobs:Math.round(jobs), population, laborForce, employment, unemployment,
     roadCoverage, roadCondition, bldgCondition, roads, waterCoverage, powerCov, powerCap, powerNeed, schoolQuality:clamp(schoolQuality,0,100), policeCoverage, fireCoverage,
@@ -1164,7 +1173,7 @@ function computeBudget(){
   const rev = {
     income: S.taxes.income * (hhAnnual + bizAnnual*0.6) / 12,
     property: S.taxes.property * st.assessed / 12,
-    sales: S.taxes.sales * 0.62 * hhAnnual / 12 + st.bizTax*(S.taxes.sales*100)*0.5 + st.tourists*60*S.taxes.sales,
+    sales: S.taxes.sales * 0.62 * hhAnnual / 12 + st.bizTax*(S.taxes.sales*100)*0.5 + st.tourists*VISIT_SPEND*S.taxes.sales,
     waterFee: exp.water*F.water/100,
     trashFee: (exp.sanitation+staffCost("sanitation"))*F.trash/100,
     tolls: F.tolls ? Math.min(exp.roads, (pop*3 + st.tourists*4 + st.roads*20)) : 0,
@@ -1179,6 +1188,7 @@ function computeBudget(){
     fees: permits*F.permits + (S.policies.licenses*st.businesses*6),
     shared: pop * 2.2,
   };
+  tourBudget(visits,rev);
   rev.total = 0; for (const [k] of REV_ROWS) rev.total += rev[k];
   const annualRev = Math.max(rev.total*12, 1);
   const ratio = S.debt / annualRev;
@@ -2518,6 +2528,98 @@ function planLine(t,a,b){
   return {L:out,ax};
 }
 
+
+// ---------------------------------------------------------------- v3.4.2: town entrances, visitors, commuters
+const SIDE_NAMES=["North","East","South","West"];
+const VISIT_SPEND=150; // dollars of taxable shopping per visitor
+let TOUR={gates:[],dests:[],byTile:{}};
+function blankTour(){ return {names:{}}; }
+const outside=(x,y)=>!inBounds(x,y)||S.tiles[idx(x,y)].k===K.WILD;
+// Outward direction if road tile i opens onto the edge of owned land, else -1.
+function edgeDir(i){
+  const x=i%GRID,y=(i/GRID)|0,c=S.tiles[i]; if(c.k!==K.ROAD||c.ov||c.ramp) return -1;
+  if(x%PARCEL!==0&&x%PARCEL!==PARCEL-1&&y%PARCEL!==0&&y%PARCEL!==PARCEL-1) return -1;
+  let alt=-1;
+  for(let d=0;d<4;d++){ if(!outside(x+DIRS[d][0],y+DIRS[d][1])) continue;
+    const n=tileAt(i,(d+2)%4); if(n>=0&&linked(i,n)) return d;
+    const a=tileAt(i,(d+1)%4), b=tileAt(i,(d+3)%4), la=a>=0&&linked(i,a), lb=b>=0&&linked(i,b);
+    if(alt<0&&la!==lb) alt=d; }
+  return alt;
+}
+function findGates(roads){
+  const cand=[];
+  for(const i of roads){ const d=edgeDir(i); if(d<0) continue; const n=tileAt(i,(d+2)%4); cand.push({i,d,hw:!!S.tiles[i].hw,head:n>=0&&linked(i,n)}); }
+  cand.sort((a,b)=>(b.hw-a.hw)||(b.head-a.head)||a.i-b.i);
+  const out=[]; for(const g of cand) if(!out.some(o=>dist(o.i,g.i)<=3)) out.push(g);
+  return out.sort((a,b)=>a.i-b.i);
+}
+// Give a town one road to the outside if it has none and a short clear path exists.
+function starterGate(t){
+  const out=(x,y)=>!inBounds(x,y)||t[idx(x,y)].k===K.WILD; let best=null;
+  for(let i=0;i<t.length;i++){ const c=t[i]; if(!c||c.k!==K.ROAD) continue; const x=i%GRID,y=(i/GRID)|0;
+    for(let d=0;d<4;d++){ const [dx,dy]=DIRS[d]; if(out(x+dx,y+dy)) return false;
+      if(c.hw||c.br||c.ramp) continue; const path=[]; let a=x+dx,b=y+dy,ok=false;
+      while(path.length<=8){ if(out(a,b)){ ok=true; break; } const q=t[idx(a,b)]; if(!q||q.rl||!(q.k===K.GRASS||q.k===K.TREE)) break; path.push(idx(a,b)); a+=dx; b+=dy; }
+      if(ok&&path.length&&(!best||path.length<best.length)) best=path; } }
+  if(!best) return false; for(const i of best) t[i]={k:K.ROAD,lvl:0,dmg:5}; return true;
+}
+function destOf(i){
+  const c=S.tiles[i];
+  if(c.k===K.COM) return {kind:"shop",w:0.6*c.lvl,name:"Shops on "+streetName(i)};
+  if(c.k===K.BIZ){ const b=BIZ[c.b], t=b.fx.t||0;
+    if(b.fx.r) return {kind:"hotel",w:4+t,name:b.name};
+    if(b.cat==="fun") return {kind:"fun",w:3+t*1.2,name:b.name};
+    if(b.cat==="food") return {kind:"food",w:1.5+t+b.jobs/20,name:b.name};
+    if(b.cat==="retail") return {kind:"shop",w:1+t*1.2+Math.min(4,b.jobs/40),name:b.name};
+    return t>=3?{kind:"fun",w:1+t,name:b.name}:null; }
+  if(c.civic==="marina") return {kind:"marina",w:7,name:"Marina"};
+  if(c.civic&&CIVIC[c.civic].amenity){ const d=CIVIC[c.civic]; return {kind:c.civic==="fairgrounds"?"fair":c.civic==="stadium"?"stadium":d.v?"venue":"park",w:1+d.t*1.2,name:d.name}; }
+  return null;
+}
+const netId=new Int32Array(GRID*GRID), netQ=new Int32Array(GRID*GRID);
+function gateName(g){ const n=S.tour&&S.tour.names[g.i]; return n||(SIDE_NAMES[g.d]+(g.hw?" Highway":" Road")); }
+function computeTour(P,o){
+  if(!S.tour) S.tour=blankTour(); if(!S.tour.names) S.tour.names={};
+  const gates=findGates(P.roads), dests=[], byTile={};
+  netId.fill(0);
+  gates.forEach((g,k)=>{ byTile[g.i]=g; if(netId[g.i]){ g.net=netId[g.i]; return; }
+    const id=k+1; g.net=id; let h=0,t=0; netId[g.i]=id; netQ[t++]=g.i;
+    while(h<t){ const c=netQ[h++]; for(let d=0;d<4;d++){ const n=hop(c,d); if(n>=0&&!netId[n]){ netId[n]=id; netQ[t++]=n; } } } });
+  const seen=new Set(), add=p=>{ if(!p||p.acc<0||seen.has(p.i)) return; seen.add(p.i); const q=destOf(p.i); if(q){ q.i=p.i; q.acc=p.acc; q.net=netId[p.acc]; dests.push(q); } };
+  P.shops.forEach(add); P.fun.forEach(add); P.work.forEach(add); WORLD.piers.forEach(add);
+  const nets=new Set(dests.map(q=>q.net));
+  let wsum=0, csum=0;
+  for(const g of gates) g.open=nets.has(g.net);
+  gates.filter(g=>g.open).sort((a,b)=>b.hw-a.hw).forEach((g,k)=>{ const f=1/(1+0.5*k); g.w=(g.hw?3:1)*f; wsum+=g.w; csum+=(g.hw?900:200)*f; });
+  const roadF=wsum<=1?wsum:Math.min(3,1+0.45*(wsum-1));
+  const railF=RAIL.live.length?0.3:0, portF=WORLD.ports.length?0.15:0;
+  const ratingF=clamp(0.5+(S.rating||600)/1400,0.6,1.25), congF=1-0.5*(o.cong||0);
+  const demand=o.base*ratingF*congF;
+  const byRoad=dests.length?Math.round(demand*roadF):0, byOther=Math.round(demand*(railF+portF)*(wsum?0.4:1));
+  const total=byRoad+byOther;
+  // commuters
+  const ccap=csum*congF;
+  const inbound=Math.round(Math.min(ccap,Math.max(0,o.jobs-o.labor*1.1)));
+  const spare=Math.min(ccap,Math.max(0,o.labor-o.jobs)*0.5);
+  const outbound=Math.round(Math.min(ccap,spare+o.labor*0.03));
+  for(const g of gates){ const s=wsum&&g.open?g.w/wsum:0; g.visitors=Math.round(byRoad*s); g.traffic=Math.round((byRoad/30*2+2*(inbound+outbound))*s); }
+  let tw=0; for(const q of dests){ q.share=wsum&&!q.net?0:q.w; tw+=q.share; }
+  const groups={}; for(const q of dests){ q.visitors=tw?total*q.share/tw:0; const key=S.tiles[q.i].k===K.COM?"Local shops":q.name; groups[key]=(groups[key]||0)+q.visitors; }
+  const top=Object.keys(groups).map(k=>({name:k,visitors:Math.round(groups[k])})).filter(q=>q.visitors>0).sort((a,b)=>b.visitors-a.visitors).slice(0,5);
+  TOUR={gates,dests,byTile};
+  S.stats.tour={total,byRoad,byOther,gates:gates.filter(g=>g.open).length,access:roadF,ratingF,congF,inbound,outbound,top,rail:!!railF,port:!!portF,spend:0,tax:{sales:0,hotel:0,tickets:0}};
+  return S.stats.tour;
+}
+function tourBudget(visits,rev){
+  const st=S.stats, T=st.tour, F=S.fees; if(!T) return;
+  const rooms=st.rooms*30*110, occ=n=>clamp(0.35+n/(st.rooms*30+500),0.3,0.9);
+  const hotelSpend=st.rooms?Math.min(rooms*occ(st.tourists),st.tourists*0.5*110):0;
+  const tix=Math.min(visits,st.tourists*0.35*clamp(1.25-F.tickets/30,0.1,1.25));
+  T.tax={sales:st.tourists*VISIT_SPEND*S.taxes.sales,hotel:Math.min(rev.hotel,hotelSpend*F.hotel/100),tickets:Math.min(rev.tickets,tix*F.tickets*0.6)};
+  T.spend=st.tourists*VISIT_SPEND+hotelSpend+tix*F.tickets;
+}
+function nameGate(i,name){ const n=String(name||"").replace(/\s+/g," ").trim().slice(0,24); if(n) S.tour.names[i]=n; else delete S.tour.names[i]; return n; }
+
 function maybeEvent(){
   if (S.month < 3) return;
   const r = rng();
@@ -3498,7 +3600,7 @@ function buildRoadTiles(){
     ROAD_TILES[m]=c;
   }
 }
-function roadMask(x,y){ const i=idx(x,y), L=(a,b)=>inBounds(a,b)&&linked(i,idx(a,b)); return (L(x,y-1)?1:0)|(L(x+1,y)?2:0)|(L(x,y+1)?4:0)|(L(x-1,y)?8:0); }
+function roadMask(x,y){ const i=idx(x,y), L=(a,b)=>inBounds(a,b)&&linked(i,idx(a,b)), G=TOUR.byTile[i]; return (G&&!S.tiles[i].br?1<<G.d:0)|(L(x,y-1)?1:0)|(L(x+1,y)?2:0)|(L(x,y+1)?4:0)|(L(x-1,y)?8:0); }
 
 // Ground is pre-rendered in chunks so only visible chunks are drawn.
 const CH=8, GS=1; // chunk size in tiles, ground scale
@@ -3510,7 +3612,7 @@ function renderChunk(cx,cy){
   if (!ch){ ch=chunks[key]={c:mkCanvas(CH*TS*GS,CH*TS*GS)}; }
   let sig=7;
   for (let j=-1;j<=CH;j++) for (let i=-1;i<=CH;i++){ const x=cx*CH+i, y=cy*CH+j; if (!inBounds(x,y)) continue; const c=S.tiles[idx(x,y)];
-    sig=Math.imul(sig,31)+(c.k*8+(c.lvl>0?1:0)+((c.dmg||0)>60?4:(c.dmg||0)>35?2:0)+(c.hw?128:0)+(c.rl?64:0)+(c.ramp?256:0)+(c.ov?c.ov*4096:0)+(c.ref!==undefined?c.ref*512:0)+(c.b?strHash(c.b):0)+(c.civic?strHash(c.civic):0))|0; }
+    sig=Math.imul(sig,31)+(c.k*8+(c.lvl>0?1:0)+((c.dmg||0)>60?4:(c.dmg||0)>35?2:0)+(c.hw?128:0)+(c.rl?64:0)+(c.ramp?256:0)+(c.ov?c.ov*4096:0)+(TOUR.byTile[idx(x,y)]?16384:0)+(c.ref!==undefined?c.ref*512:0)+(c.b?strHash(c.b):0)+(c.civic?strHash(c.civic):0))|0; }
   if (ch.sig===sig){ ch.ver=groundVer; return ch; } ch.sig=sig;
   const g=ch.c.getContext("2d"); g.setTransform(GS,0,0,GS,0,0);
   for (let j=0;j<CH;j++) for (let i=0;i<CH;i++){
@@ -3638,7 +3740,7 @@ function draw(){
   }
   for (let y=y0;y<=yEnd;y++) for (const w of rowBuckets[y]) if (w.tend) drawTending(w);
   // overlays
-  drawCoverage(); drawIncidents(); drawParcelLabels(); drawDragLine(); drawGhost();
+  drawGates(); drawCoverage(); drawIncidents(); drawParcelLabels(); drawDragLine(); drawGhost();
   badgesDrawn=badgeQ.length;
   for (const [b,bx,by] of badgeQ) drawBadge(ctx,bx+b.x,by+b.y,b.icon,b.col,b.r);
   if (selWalker){ ctx.strokeStyle="#E3C98A"; ctx.lineWidth=2.5/z; ctx.beginPath(); ctx.arc(selWalker.x,selWalker.y-6,11,0,7); ctx.stroke(); }
@@ -3819,6 +3921,10 @@ const VSPR={};
 // Draws a vehicle centered on (cx,cy). dir 0 N, 1 E, 2 S, 3 W.
 function paintVehicle(g,cx,cy,type,col,dir){
   if(SVC_VEH[type]) return paintSvc(g,cx,cy,type,dir);
+  if(type==="visitor"||type==="tourbus"){ const hz=dir===1||dir===3;
+    if(type==="visitor"){ paintVehicle(g,cx,cy,"car",col,dir); g.fillStyle="#7A4B2A"; g.strokeStyle="#F2D98A"; g.lineWidth=0.8; const w=hz?6:5,h=hz?3.5:6, y=hz?cy-10:cy-6; g.fillRect(cx-w/2,y,w,h); g.strokeRect(cx-w/2,y,w,h); }
+    else { paintVehicle(g,cx,cy,"bus",col,dir); g.fillStyle="#1F6B45"; if(hz) g.fillRect(cx-13,cy-4.5,26,1.4); else g.fillRect(cx-4,cy-6,8,2.5); }
+    return; }
   const truck=type==="truck", bus=type!=="car", L=truck?28:bus?30:17, Wd=bus?10:8.5, H=bus?8:4;
   const horiz=dir===1||dir===3, sgn=(dir===1||dir===2)?1:-1;
   const rr=(x,y,w,h,r,f,s)=>{ g.beginPath(); if(g.roundRect) g.roundRect(x,y,w,h,r); else g.rect(x,y,w,h); g.fillStyle=f; g.fill(); if(s){g.strokeStyle=s;g.lineWidth=0.6;g.stroke();} };
@@ -3944,7 +4050,7 @@ const MAX_CARS=120, MAX_SCHOOL_BUSES=16, LANE=6.5, DAY_LEN=48;
 const vPool=[], vehicles=[];
 let dayClock=2, forceCars=0, vehiclesDrawn=0, showRoutes=false, vSeq=1, boarded=0;
 function dayPhase(){ const t=dayClock%DAY_LEN; return t<16?"morning":(t>=24&&t<40)?"afternoon":"midday"; }
-function getV(type){ const v=vPool.pop()||{path:[]}; Object.assign(v,{id:vSeq++,type,pi:0,wait:0,dir:1,hidden:false,riders:0,route:null,school:null,halts:null,leg:"",kind:"home",home:null,work:null,dest:null,boarded:0,job:0,base:0,second:false}); v.path.length=0; vehicles.push(v); return v; }
+function getV(type){ const v=vPool.pop()||{path:[]}; Object.assign(v,{id:vSeq++,type,pi:0,wait:0,dir:1,hidden:false,riders:0,route:null,school:null,halts:null,leg:"",kind:"home",home:null,work:null,dest:null,boarded:0,job:0,base:0,second:false,gate:-1,back:null}); v.path.length=0; vehicles.push(v); return v; }
 function dropV(i){ vPool.push(vehicles[i]); vehicles.splice(i,1); }
 function dirOf(a,b){ const d=b-a; return d===1?1:d===-1?3:d>0?2:0; }
 const laneOf=(t,v,d)=>S.tiles[t].hw&&!onDeck(S.tiles[t],d)?(v&&v.id%2?8:18):LANE;
@@ -3991,6 +4097,7 @@ function syncVehicles(){
   const ok=v=>S.tiles[v.t].k===K.ROAD;
   for(let i=vehicles.length-1;i>=0;i--){ const v=vehicles[i];
     if(!ok(v)){ dropV(i); continue; }
+    if(isVisitor(v)) continue;
     if(v.type==="car"){ if(!validPlace(v.home)) dropV(i); else if(v.work&&!validPlace(v.work)) v.work=null; }
     else if(SVC_VEH[v.type]) continue;
     else if(v.type==="bus"){ const r=TOWN.routes.find(r=>r.id===v.route); if(!r||!r.freq||r.path.join()!==v.sig||(v.second&&r.freq<=1)) dropV(i); else v.r=r; }
@@ -4008,14 +4115,15 @@ function syncVehicles(){
   while(nt<wt){ const v=getV("truck"); v.col=pickOne(["#A8452F","#2F6FA8","#3E7A5C","#C07A1E"]); v.speed=55; v.kind="freight"; v.hidden=true; putV(v,pickOne(WORLD.freight).acc,1); truckTrip(v);
     if(v.path.length>1){ v.pi=1+Math.floor(Math.random()*(v.path.length-1)); putV(v,v.path[v.pi-1],dirOf(v.path[v.pi-1],v.path[v.pi])); } nt++; }
   for(let i=vehicles.length-1;i>=0&&nt>wt;i--) if(vehicles[i].type==="truck"){ dropV(i); nt--; }
+  const nv=syncVisitors();
   const tr=S.stats.traffic; let n=vehicles.filter(v=>v.type==="car").length;
-  const want=PLACES.homes.length&&tr?Math.min(MAX_CARS,Math.round(PLACES.roads.length*0.6),forceCars||Math.max(tr.cars?6:0,Math.round(tr.cars/32))):0;
+  const want=PLACES.homes.length&&tr?Math.min(MAX_CARS-nv,Math.round(PLACES.roads.length*0.6),forceCars||Math.max(tr.cars?6:0,Math.round(tr.cars/32))):0;
   while(n<want){ const v=getV("car"); v.col=pickOne(CAR_COLS); v.speed=60+Math.random()*20; v.home=pickOne(PLACES.homes); v.work=pickOne(PLACES.work); v.hidden=true; putV(v,v.home.acc,1); carTrip(v);
     if(v.path.length>1){ v.pi=1+Math.floor(Math.random()*(v.path.length-1)); putV(v,v.path[v.pi-1],dirOf(v.path[v.pi-1],v.path[v.pi])); } n++; }
   for(let i=vehicles.length-1;i>=0&&n>want;i--) if(vehicles[i].type==="car"){ dropV(i); n--; }
   syncServices();
 }
-function resetVehicles(){ while(vehicles.length) dropV(vehicles.length-1); dayClock=2; boarded=0; }
+function resetVehicles(){ selVisit=null; visitLog={arrived:0,reached:0,left:0}; while(vehicles.length) dropV(vehicles.length-1); dayClock=2; boarded=0; }
 const laneOcc=new Map();
 function updateVehicles(dt){
   dayClock+=dt; let paths=0; updateServices(dt); const snowF=1-0.4*svc().snow;
@@ -4026,6 +4134,7 @@ function updateVehicles(dt){
     if(v.wait>0){ v.wait-=dt; if(v.wait>0) continue; }
     if(v.pi>=v.path.length){
       if(SVC_VEH[v.type]){ if(!v.job&&paths>8&&!SVC_VEH[v.type].siren){ v.wait=0.05; continue; } paths++; svcArrive(v); continue; }
+      if(isVisitor(v)){ if(paths>8){ v.wait=0.05; continue; } paths++; visitorNext(v); continue; }
       if(v.type==="bus"){ v.pi=0; continue; }
       if(v.type==="school"){ if(v.leg==="morning"){ v.riders=0; } v.leg=""; schoolRun(v); continue; }
       if(!v.hidden){ v.hidden=true; v.wait=1+Math.random()*3; continue; }
@@ -4037,10 +4146,10 @@ function updateVehicles(dt){
     const tx=laneX(n,v.dir,v), ty=laneY(n,v.dir,v), hw=S.tiles[n].hw&&!onDeck(S.tiles[n],v.dir), dx=tx-v.x, dy=ty-v.y, d=Math.hypot(dx,dy);
     // keep a gap behind the vehicle ahead in the same lane
     const ahead=laneOcc.get(n*4+v.dir); let blockedBy=false;
-    if(!hw&&!v.job&&ahead&&ahead.length>1&&(v.stuck||0)<2.5) for(const o of ahead){ if(o===v) continue; const od=Math.hypot(tx-o.x,ty-o.y); if((od<d||(od===d&&o.id<v.id))&&d-od<(o.type==="car"?20:28)){ blockedBy=true; break; } }
+    if(!hw&&!v.job&&ahead&&ahead.length>1&&(v.stuck||0)<2.5) for(const o of ahead){ if(o===v) continue; const od=Math.hypot(tx-o.x,ty-o.y); if((od<d||(od===d&&o.id<v.id))&&d-od<(o.type==="car"||o.type==="visitor"?20:28)){ blockedBy=true; break; } }
     if(crossClosed.size&&crossHalt(v,n,d)) continue; v.xh=0;
     if(blockedBy){ v.stuck=(v.stuck||0)+dt; continue; }
-    const s=v.speed*(v.job?S.stats.svc.fx.resp:(hw?1.9:v.type==="car"?slow:0.6+0.4*slow)*(v.type==="plow"?1:snowF))*dt;
+    const s=v.speed*(v.job?S.stats.svc.fx.resp:(hw?1.9:v.type==="car"||v.type==="visitor"?slow:0.6+0.4*slow)*(v.type==="plow"?1:snowF))*dt;
     if(d<=s){ v.x=tx; v.y=ty; v.t=n; v.stuck=0; if(v.type==="plow") svcStep(v);
       if(v.halts&&v.halts.includes(v.pi)){
         v.wait=0.7;
@@ -4802,14 +4911,16 @@ function thumbFor(c,i){
 const row=(a,b,cls)=>"<tr><td>"+a+"</td><td class='n "+(cls||"")+"'>"+b+"</td></tr>";
 function isSheet(){ return getComputedStyle($("#btnTown")).display!=="none"; }
 function openSheet(info){ $("#side").classList.toggle("info",!!info); if(isSheet()){ $("#side").classList.add("open"); $("#side").scrollTop=0; } }
-function showTileInfo(x,y,open){ selected={x,y}; refreshInfo(false); if(open) openSheet(true); }
-function selectWalker(w){ selWalker=w; selected=null; w.inside=false; refreshInfo(false); openSheet(true); }
+function showTileInfo(x,y,open){ selVisit=null; selected={x,y}; refreshInfo(false); if(open) openSheet(true); }
+function selectWalker(w){ selVisit=null; selWalker=w; selected=null; w.inside=false; refreshInfo(false); openSheet(true); }
 const FXN={h:"Happiness",t:"Tourism",d:"Pollution",k:"Crime",g:"Growth",e:"Health care",o:"Power supply",n:"Households",r:"Rooms"};
 function fxText(b){ return Object.keys(b.fx).map(k=>FXN[k]+" "+(b.fx[k]>0?"+":"")+b.fx[k]).join(", ")||"None"; }
 function needsText(b){ const n=["Road","Workers"]; if(b.needs.includes("c"))n.push("Customers"); if(b.needs.includes("p"))n.push("Power"); if(b.needs.includes("w"))n.push("Water"); return n.join(", "); }
 function refreshInfo(live){
   const el=$("#tileinfo"); let h;
-  if (selWalker){
+  if (selWalker||selected) selVisit=null;
+  if (selVisit) h=visitorCard();
+  else if (selWalker){
     const w=selWalker, j=jobOf(w);
     if (w.staff) h="<div id='citizenCard'><h2>"+esc(w.name)+"</h2><div class='sub'>"+j.title+(w.tend?": "+w.task.toLowerCase()+" at the "+tileName(S.tiles[w.dest.i]).toLowerCase():w.staff==="grounds"?" heading to a park":NEW_STAFF[w.staff]?" on duty":" on patrol")+"</div><table>"+row("Age",w.age)+row("Wage",fmtFull(j.wage)+"/yr")+"</table><p class='muted'>"+STAFF[w.staff].desc+"</p><div class='btnrow'><button class='btn' data-open='staff'>Manage staff</button></div></div>";
     else {
@@ -4828,13 +4939,13 @@ function refreshInfo(live){
       else { t=row(c.k===K.RES?"Homes":"Businesses",unitsFor(c)); if(c.k!==K.RES)t+=row("Jobs",jobsFor(c)); t+=row("Market value",fmtMoney(marketValue(c,x,y))); } t+=row("Road access",hasRoad(x,y)?"Yes":"None"); if(!hasRoad(x,y)) note="<p class='muted'>This lot will not develop without a road.</p>"; }
     else if (c.k===K.CHURCH){ sub="Private association"; note="<p class='muted'>Protected by free association and free exercise.</p>"; }
     if (c.k===K.ROAD || isBuilding(c)){ const q=Math.round(100-(c.dmg||0)); t+=row("Condition",q+"%",q<50?"neg":""); }
-    h="<div class='ihead'><div><h2>"+esc(tileName(c))+"</h2><div class='sub'>"+sub+"</div></div><img alt='' src='"+thumbFor(c,a)+"'></div>"+repairNote(c)+"<table>"+t+townRows(c,a)+"</table>"+repairControls(c,a)+townNote(c,a)+note;
+    h="<div class='ihead'><div><h2>"+esc(c.k===K.ROAD&&TOUR.byTile[a]?"Town Entrance":tileName(c))+"</h2><div class='sub'>"+sub+"</div></div><img alt='' src='"+thumbFor(c,a)+"'></div>"+repairNote(c)+"<table>"+t+townRows(c,a)+"</table>"+repairControls(c,a)+townNote(c,a)+note;
     if (canPlace("bulldoze",x,y)) h+="<div class='btnrow'><button class='btn ghost' id='demoBtn'>Demolish</button></div>";
   } else {
     const st=S.stats;
     h="<h2>Liberty Falls</h2><div class='sub'>Town rating "+S.rating+" of 999</div><table>"+row("Monthly balance",(st.balance>=0?"+":"")+fmtMoney(st.balance),st.balance<0?"neg":"pos")+row("Debt",fmtMoney(S.debt))+row("Employment",fmtPct(Math.min(1,st.employment),0))+row("Businesses",st.bizCount)+row("Visitors per month",num(st.tourists))+"</table><p><b>Advisor:</b> "+esc(advisorTip())+"</p><div class='btnrow'><button class='btn' id='nextCit'>Meet a citizen</button></div>";
   }
-  $('#side').classList.toggle('focus',!!(selWalker||selected));
+  $('#side').classList.toggle('focus',!!(selWalker||selected||selVisit));
   h="<div class='sheetbar'><button class='btn ghost' data-sheet='meters'>Town meters</button><button class='btn ghost' data-sheet='close'>Close</button></div>"+h;
   if (el._h===h) return;
   if (live && el.contains(document.activeElement) && document.activeElement!==el) return;
@@ -4903,8 +5014,8 @@ function townHint(id){ const d=CIVIC[id]; const wh=worldHint(id); if(wh) return 
   if(id==="busstation") return " | Then add bus stops on roads";
   if(AUTO_SHOPS[id]) return " | Serves cars within "+AUTO_SHOPS[id].radius+" tiles";
   return ""; }
-function townRows(c,a){ return railRows(c,a)+worldRows(c,a)+townRows0(c,a); }
-function townNote(c,a){ return linkNote(c,a)+railNote(c,a)+staffNote(c,a)+worldNote(c,a)+townNote0(c,a); }
+function townRows(c,a){ return tourRows(c,a)+railRows(c,a)+worldRows(c,a)+townRows0(c,a); }
+function townNote(c,a){ return tourNote(c,a)+linkNote(c,a)+railNote(c,a)+staffNote(c,a)+worldNote(c,a)+townNote0(c,a); }
 function townRows0(c,a){
   const tr=S.stats.traffic;
   if(c.stop){ const rs=TOWN.routes.filter(r=>r.stops.includes(a)); return row("Routes",rs.length?rs.map(r=>r.n).join(", "):"None yet")+row("Walking reach",STOP_REACH+" tiles")+row("Upkeep",fmtFull(STOP_UPKEEP)+"/mo"); }
@@ -5108,7 +5219,7 @@ function bindWorld(name,range){
 }
 function worldKey(it,veh){
   const bt=(t,z)=>keyImg("boat"+t,g=>{ g.fillStyle="#5E8FA8"; g.fillRect(0,0,48,48); paintBoat(g,24,28,t,1,z); });
-  return "<h3>Highways and water</h3><div class='kgrid'>"+it(hwImg("hw"),"Highway","Four fast lanes. Enter only by ramp.")+it(hwImg("ramp"),"Highway ramp","Joins a highway to a normal road. Offered when a road meets a highway.")+it(overImg(),"Overpass","Carries a road over a highway. Drag a road across to build one.")+it(bridgeImg(),"Bridge","Roads over water become bridges. Boats pass underneath.")+it(veh("truck","#A8452F"),"Freight truck","Runs between industry, the port, and the map edge.")+it(bt("sail",1.6),"Pleasure boat","Sails the river, lakes, and coast.")+it(bt("ferry",1.1),"Ferry","Carries riders between docks.")+it(bt("cargo",0.65),"Cargo ship","Trades goods through the port.")+"</div>"+linkHelp();
+  return "<h3>Highways and water</h3><div class='kgrid'>"+it(hwImg("hw"),"Highway","Four fast lanes. Enter only by ramp.")+it(hwImg("ramp"),"Highway ramp","Joins a highway to a normal road. Offered when a road meets a highway.")+it(overImg(),"Overpass","Carries a road over a highway. Drag a road across to build one.")+it(bridgeImg(),"Bridge","Roads over water become bridges. Boats pass underneath.")+it(veh("truck","#A8452F"),"Freight truck","Runs between industry, the port, and the map edge.")+it(bt("sail",1.6),"Pleasure boat","Sails the river, lakes, and coast.")+it(bt("ferry",1.1),"Ferry","Carries riders between docks.")+it(bt("cargo",0.65),"Cargo ship", "Trades goods through the port.")+"</div><h3>Visitors</h3><div class='kgrid'>"+it(gateImg(),"Town Entrance","A road or highway at the map edge. Tap it to name it.")+it(veh("visitor","#1FA3A8"),"Visitor car","Luggage on the roof. Tap one to read visitor thoughts.")+it(veh("tourbus",TOURBUS_COL),"Tour bus","Brings groups of visitors in by highway.")+"</div>"+linkHelp();
 }
 
 
@@ -5202,11 +5313,12 @@ const FIXES=[
   ["An action was blocked","constitution","The city's charter limits what you can do. An amendment can add some powers."],
 ];
 function helpHTML(){
-  const tabs=[["map","Map Icons"],["ratings","Ratings"],["fix","How to Fix"],["staff","Departments"],["rail","Rail"]];
+  const tabs=[["map","Map Icons"],["ratings","Ratings"],["fix","How to Fix"],["staff","Departments"],["rail","Rail"],["tour","Visitors"]];
   let h="<div class='filters' id='helpTabs' role='tablist'>"+tabs.map(([k,n])=>"<button role='tab' aria-selected='"+(k===helpTab)+"' class='btn "+(k===helpTab?"on":"ghost")+"' data-help='"+k+"'>"+n+"</button>").join("")+"</div>";
   if(helpTab==="map") return h+mapKeyHTML();
   if(helpTab==="staff") return h+staffHelp();
   if(helpTab==="rail") return h+railHelp();
+  if(helpTab==="tour") return h+tourHelp();
   if(helpTab==="ratings") return h+"<p class='muted'>Tap any number in the top bar or any meter to learn more about it.</p><div class='grid2'>"+Object.keys(EXPLAIN).map(k=>"<div class='card'><h3>"+EXPLAIN[k].name+": "+shownVal(k)+" "+gradeTag(k)+"</h3><p class='muted'>"+EXPLAIN[k].what+" "+EXPLAIN[k].scale+"</p>"+bandsHTML(k)+"<div class='btnrow'><button class='btn ghost' data-explain='"+k+"'>More about "+EXPLAIN[k].name+"</button></div></div>").join("")+"</div>";
   return h+"<div class='grid2'>"+FIXES.map(([t,p,d])=>"<div class='card'><h3>"+t+"</h3><p class='muted'>"+d+"</p><div class='btnrow'><button class='btn ghost' data-open='"+p+"'>Open "+tabName(p)+"</button></div></div>").join("")+"</div>";
 }
@@ -5540,6 +5652,7 @@ function cityHTML(){
     + row("Average wage",fmtFull(st.avgWage)) + row("Visitors per month",num(st.tourists)) + row("Business output",fmtPct(st.bizEff,0))
     + "<tr><td>Assessed property value</td><td class='n'>"+fmtMoney(st.assessed)+"</td></tr>"
     + "</table></div>";
+  h += tourHTML();
   h += "<div class='card' style='margin-top:10px'><h3>Services and infrastructure</h3><table>"
     + "<tr><td>Lots with road access</td><td class='n'>"+fmtPct(st.roadCoverage,0)+"</td></tr>"
     + "<tr><td>Road condition</td><td class='n'>"+Math.round(st.roadCondition)+"%</td></tr>"
@@ -5838,6 +5951,124 @@ function overImg(){ return keyImg("overpass",g=>{ g.scale(0.75,0.75); g.fillStyl
 function linkHelp(){ return "<div class='card' id='hwHelp'><h3>Connecting roads to highways</h3><ul class='klist'><li><b>Ramps:</b> Build a road up to a highway and a green ghost ramp appears. Tap it, or tap Build ramp, to connect for "+fmtMoney(RAMP_COST)+". You can also use the Highway Ramp tool on or beside the highway.</li><li><b>Overpasses:</b> Turn on Drag: Build and drag a road straight across a highway. An overpass is added for "+fmtMoney(OV_COST)+". A highway dragged across a road does the same.</li><li>Traffic enters and leaves a highway only at ramps. Buildings need a normal road.</li></ul></div>"; }
 
 
+// ---------------------------------------------------------------- v3.4.2 visitor traffic and tourism UI
+const MAX_VISITORS=16, VISIT_COLS=["#1FA3A8","#E0702A","#B8457F","#7C5CC4"], TOURBUS_COL="#E0A526";
+let selVisit=null, visitLog={arrived:0,reached:0,left:0};
+const isVisitor=v=>v.type==="visitor"||v.type==="tourbus";
+function pickW(L,f){ let s=0; for(const q of L) s+=f(q); if(s<=0) return null; let r=Math.random()*s; for(const q of L){ r-=f(q); if(r<=0) return q; } return L[L.length-1]; }
+function visitorArrive(v){
+  v.pi=0; v.path.length=0; v.hidden=true; v.leg="";
+  const g=pickW(TOUR.gates.filter(g=>g.open&&(v.type!=="tourbus"||g.hw)),g=>g.w);
+  if(!g){ v.wait=3; return false; }
+  const L=TOUR.dests.filter(q=>q.net===g.net&&q.acc!==g.i), q=pickW(L,q=>v.type==="tourbus"&&q.kind!=="shop"?q.w*3:q.w);
+  if(!q||!drivePath(g.i,q.acc,v.path)||!v.path.length){ v.path.length=0; v.wait=2+Math.random()*2; return false; }
+  v.gate=g.i; v.dest={i:q.i,acc:q.acc,kind:q.kind,name:q.name}; v.kind="visit"; v.leg="in";
+  v.vname=pickOne(FIRST)+" "+pickOne(LAST); v.riders=v.type==="tourbus"?20+Math.floor(Math.random()*25):1+Math.floor(Math.random()*4);
+  v.back=[g.i].concat(v.path.slice(0,-1)).reverse();
+  putV(v,g.i,dirOf(g.i,v.path[0])); v.hidden=false; visitLog.arrived++; return true;
+}
+function visitorNext(v){
+  if(v.leg==="in"&&v.dest&&v.t===v.dest.acc){ visitLog.reached++; v.leg="stay"; v.hidden=true; v.wait=2+Math.random()*3; return; }
+  if(v.leg==="stay"){ v.leg="out"; v.path=v.back.slice(); v.pi=0; putV(v,v.t,dirOf(v.t,v.path[0])); v.hidden=false; return; }
+  if(v.leg==="out"&&v.t===v.gate){ visitLog.left++; v.leg=""; v.hidden=true; v.wait=1+Math.random()*4; return; }
+  visitorArrive(v);
+}
+function visitorsWanted(){ const T=S.stats.tour; if(!T||!T.byRoad) return [0,0];
+  const hw=TOUR.gates.some(g=>g.open&&g.hw);
+  return [clamp(Math.round(T.byRoad/80),3,MAX_VISITORS),hw?clamp(Math.round(T.byRoad/500),1,3):0]; }
+function syncVisitors(){
+  for(let i=vehicles.length-1;i>=0;i--){ const v=vehicles[i]; if(!isVisitor(v)||!v.leg) continue; const g=TOUR.byTile[v.gate];
+    if(!g||!g.open||!validPlace(v.dest)||netId[v.dest.acc]!==g.net){ v.leg=""; v.path.length=0; v.pi=0; v.hidden=true; v.wait=0.5; } }
+  const W=visitorsWanted();
+  ["visitor","tourbus"].forEach((t,k)=>{ let n=vehicles.filter(v=>v.type===t).length;
+    while(n<W[k]){ const v=getV(t); v.col=t==="tourbus"?TOURBUS_COL:pickOne(VISIT_COLS); v.speed=t==="tourbus"?55:62+Math.random()*16; putV(v,TOUR.gates[0].i,1);
+      if(visitorArrive(v)&&v.path.length>2){ v.pi=1+Math.floor(Math.random()*(v.path.length-2)); putV(v,v.path[v.pi-1],dirOf(v.path[v.pi-1],v.path[v.pi])); } n++; }
+    for(let i=vehicles.length-1;i>=0&&n>W[k];i--) if(vehicles[i].type===t){ dropV(i); n--; } });
+  return W[0]+W[1];
+}
+function visitorAt(sx,sy){ const wx=(sx-cam.x)/cam.z, wy=(sy-cam.y)/cam.z; let best=null,bd=Math.max(14,18/cam.z);
+  for(const v of vehicles){ if(!isVisitor(v)||v.hidden||!v.dest) continue; const d=Math.hypot(v.x-wx,v.y-wy); if(d<bd){bd=d; best=v; } } return best; }
+function selectVisitor(v){ selWalker=null; selected=null; selVisit={id:v.id,type:v.type,name:v.vname,riders:v.riders,dest:v.dest,gate:v.gate,leg:v.leg}; refreshInfo(false); openSheet(true); }
+const VISIT_WHY={fair:"for the fair",stadium:"for the big game",hotel:"for a weekend getaway",food:"to try the local food",shop:"for some shopping",park:"for a day outdoors",fun:"for a fun day out",marina:"to spend the day on the water",venue:"for an afternoon out"};
+function visitorThoughts(s){
+  const st=S.stats, g=TOUR.byTile[s.gate], custom=S.tour.names[s.gate], from=custom&&/^to /i.test(custom)?custom.slice(3):"out of town", T=[];
+  const why=VISIT_WHY[s.dest.kind]||"to see the sights";
+  T.push([s.type==="tourbus"?"Our tour group is visiting from "+from+" "+why+".":"Visiting from "+from+" "+why+".",1]);
+  if(s.leg==="out") T.push(["We had a good visit at the "+s.dest.name.toLowerCase().replace(/^shops on/,"shops on")+". Time to head home.",1]);
+  else T.push(["Looking forward to the "+s.dest.name.toLowerCase()+".",1]);
+  if(g&&g.hw) T.push(["The highway made the drive in quick.",1]);
+  if(st.traffic.congestion>0.4) T.push(["Traffic in town is slowing us down.",-1]);
+  if(st.crime>45) T.push(["I heard this town has a crime problem.",-1]);
+  if(S.clean<60) T.push(["The streets could use some cleaning.",-1]);
+  if(S.fees.hotel>5&&st.rooms) T.push(["The hotel tax here is steep.",-1]);
+  if(S.rating>=650) T.push(["Liberty Falls is a lovely place to visit.",1]);
+  return T.slice(0,4);
+}
+function visitorCard(){ const s=selVisit, g=TOUR.byTile[s.gate], bus=s.type==="tourbus";
+  return "<div id='visitorCard'><h2>"+(bus?"Tour Bus":esc(s.name))+"</h2><div class='sub'>Out-of-town visitor, "+(s.leg==="out"?"heading home":"arriving")+"</div><table>"+row("Destination",esc(s.dest.name))+row("Came in by",g?esc(gateName(g)):"Town Entrance")+row("Travelers",s.riders)+"</table><h3 style='margin-top:10px'>Thoughts</h3><ul class='thoughts'>"+visitorThoughts(s).map(t=>"<li class='"+(t[1]<0?"neg":"")+"'>"+esc(t[0])+"</li>").join("")+"</ul><div class='btnrow'><button class='btn ghost' data-tour='1'>Tourism report</button></div></div>"; }
+
+// Signs
+function paintSign(g,x,y,title,sub){
+  g.font="700 12px 'Source Sans 3',sans-serif"; let w=g.measureText(title).width; if(sub){ g.font="600 11px 'Source Sans 3',sans-serif"; w=Math.max(w,g.measureText(sub).width); }
+  w+=14; const h=sub?32:19;
+  g.fillStyle="#5A4632"; g.fillRect(x-w/2+8,y+h-2,3,9); g.fillRect(x+w/2-11,y+h-2,3,9);
+  g.fillStyle="#1F6B45"; g.strokeStyle="#F4F1E6"; g.lineWidth=1.5; g.beginPath(); g.roundRect(x-w/2,y,w,h,4); g.fill(); g.stroke();
+  g.fillStyle="#FFFFFF"; g.textAlign="center"; g.font="700 12px 'Source Sans 3',sans-serif"; g.fillText(title,x,y+13.5);
+  if(sub){ g.fillStyle="#F2D98A"; g.font="600 11px 'Source Sans 3',sans-serif"; g.fillText(sub,x,y+27); }
+}
+const ARROWS=["↑","→","↓","←"];
+function drawGates(){
+  if(!TOUR.gates.length) return; const z=cam.z, k=clamp(1.15/z,0.7,1.8);
+  for(const g of TOUR.gates){ const x=(g.i%GRID)*TS+32, y=((g.i/GRID)|0)*TS+32, sx=x*z+cam.x, sy=y*z+cam.y;
+    if(sx<-200||sy<-120||sx>viewW+200||sy>viewH+120) continue;
+    const [dx,dy]=DIRS[g.d];
+    ctx.save(); ctx.translate(x+dx*22,y+dy*22); ctx.rotate((g.d+2)*Math.PI/2);
+    ctx.fillStyle=g.open?"#F2C94C":"#9A9A9A"; ctx.strokeStyle="#3A2E14"; ctx.lineWidth=1.5; ctx.beginPath(); ctx.moveTo(0,-11); ctx.lineTo(10,1); ctx.lineTo(4,1); ctx.lineTo(4,10); ctx.lineTo(-4,10); ctx.lineTo(-4,1); ctx.lineTo(-10,1); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+    if(z<0.6) continue;
+    const custom=S.tour.names[g.i], sub=custom?ARROWS[g.d]+" "+custom:"";
+    let px=x, py=y;
+    if(dx){ px=x-dx*(70*k); py=y-34-40*k; } else { px=x+40+75*k; py=y-dy*14-16*k; }
+    ctx.save(); ctx.translate(px,py); ctx.scale(k,k); paintSign(ctx,0,0,"Welcome to Liberty Falls",sub); ctx.restore(); }
+  if(selVisit){ const v=vehicles.find(v=>v.id===selVisit.id); if(v&&!v.hidden){ ctx.strokeStyle="#E3C98A"; ctx.lineWidth=2.5/z; ctx.beginPath(); ctx.arc(v.x,v.y,16,0,7); ctx.stroke(); } }
+}
+function gateImg(){ return keyImg("gate",g=>{ g.fillStyle="#7E9A55"; g.fillRect(0,0,48,48); g.fillStyle="#5A4632"; g.fillRect(12,30,3,12); g.fillRect(33,30,3,12); g.fillStyle="#1F6B45"; g.strokeStyle="#F4F1E6"; g.lineWidth=1.5; g.beginPath(); g.roundRect(4,10,40,22,4); g.fill(); g.stroke(); g.fillStyle="#fff"; g.fillRect(10,16,28,3); g.fillStyle="#F2D98A"; g.fillRect(14,23,20,3); }); }
+
+// Cards and panels
+function tourRows(c,a){ if(c.k!==K.ROAD) return ""; const g=TOUR.byTile[a]; if(!g) return "";
+  return row("Leads to",esc(gateName(g)))+row("Type",g.hw?"Highway":"Road")+row("Visitors per month",num(g.visitors))+row("Vehicles per day",num(g.traffic)); }
+function tourNote(c,a){ if(c.k!==K.ROAD) return ""; const g=TOUR.byTile[a]; if(!g) return "";
+  return "<p class='"+(g.open?"muted":"neg")+"'>"+(g.open?"Visitors and commuters enter town here.":g.hw?"No visitors yet. Connect this highway to town with a ramp.":"No visitors yet. Connect this road to shops or attractions in town.")+"</p><div class='btnrow'><button class='btn' data-gname='"+a+"'>Name entrance</button><button class='btn ghost' data-tour='1'>Tourism</button></div>"; }
+function askGateName(i){ const g=TOUR.byTile[i]; if(!g) return;
+  askConfirm("Name this entrance","Enter the neighboring town or highway, such as To Canton or I-77. Leave it blank to reset.","Save name",()=>{ nameGate(i,$("#gateInput").value); refreshInfo(false); refreshPanel(); lastAuto=0; autosave(); });
+  const ok=$("#cfOk"); ok.classList.remove("red");
+  ok.parentNode.insertAdjacentHTML("beforebegin","<input id='gateInput' type='text' maxlength='24' autocomplete='off' aria-label='Entrance name' placeholder='To Canton' value='"+esc(S.tour.names[i]||"")+"'>");
+  const inp=$("#gateInput"); inp.onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); ok.click(); } }; inp.focus(); }
+function tourHTML(){
+  const st=S.stats, T=st.tour, tax=T.tax.sales+T.tax.hotel+T.tax.tickets, pct=f=>{ const p=Math.round((f-1)*100); return (p>0?"+":"")+p+"%"; };
+  let h="<div class='card' id='tourCard' style='margin-top:10px'><h3>Tourism and visitors</h3>";
+  if(!T.gates) h+="<p class='neg'>No working Town Entrance. Build a road or highway from town to the edge of the map to bring in visitors.</p>";
+  h+="<table>"+row("Visitors per month",num(T.total))+row("By road and highway",num(T.byRoad))+(T.rail||T.port?row("By "+[T.rail?"rail":"",T.port?"port":""].filter(Boolean).join(" and "),num(T.byOther)):"")
+    +row("Visitor spending",fmtFull(Math.round(T.spend))+"/mo")+row("Sales tax from visitors",fmtFull(Math.round(T.tax.sales)))+row("Hotel tax from visitors",fmtFull(Math.round(T.tax.hotel)))+row("Ticket revenue from visitors",fmtFull(Math.round(T.tax.tickets)))+row("Total visitor revenue",fmtFull(Math.round(tax))+"/mo","pos")
+    +row("Effect of town rating",pct(T.ratingF))+row("Effect of traffic",pct(T.congF),T.congF<0.95?"neg":"")+"</table>";
+  h+="<h3 style='margin-top:12px'>Top destinations</h3>"+(T.top.length?"<table>"+T.top.map(q=>row(esc(q.name),num(q.visitors))).join("")+"</table>":"<p class='muted'>None yet.</p>");
+  h+="<h3 style='margin-top:12px'>Town entrances</h3>"+(TOUR.gates.length?TOUR.gates.map(g=>"<div class='gate'><div><b>"+esc(gateName(g))+"</b><div class='muted'>"+(g.hw?"Highway":"Road")+", "+(g.open?num(g.traffic)+" vehicles a day, "+num(g.visitors)+" visitors a month":"not connected to town")+"</div></div><div class='btnrow'><button class='btn ghost' data-gname='"+g.i+"'>Rename</button><button class='btn ghost' data-gview='"+g.i+"'>View</button></div></div>").join(""):"<p class='muted'>None yet.</p>");
+  h+="<div class='btnrow'><button class='btn ghost' data-help='tour'>How tourism works</button></div></div>";
+  h+="<div class='card' id='commuteCard' style='margin-top:10px'><h3>Commuters</h3><table>"+row("Workers commuting in",num(T.inbound))+row("Residents commuting out",num(T.outbound))+"</table><p class='muted'>Out-of-town workers fill open jobs when local workers are short. Some residents drive out to work, especially when local jobs are scarce.</p></div>";
+  return h;
+}
+function tourHelp(){ const C=[["Town entrances","Any road or highway that reaches the edge of your land becomes a Town Entrance with a welcome sign. If you buy the land beyond it, extend the road to the new edge. Tap an entrance to name the town or highway it leads to."],
+  ["Visitors","Visitor cars arrive at entrances and drive to shops, restaurants, entertainment, parks, hotels, the stadium, and the marina, then leave. Tour buses come in on highways. Tap a visitor vehicle to read their thoughts."],
+  ["What brings more visitors","More entrances help, and a highway brings about twice as many as a road. A high town rating and more attractions draw visitors. Heavy traffic keeps some away. With no entrance, only rail and port links bring a few."],
+  ["Visitor money","Visitors pay sales tax, hotel tax, and venue tickets. The City panel shows visitors, spending, top destinations, and traffic at each entrance."],
+  ["Commuters","When businesses need more workers than live in town, commuters drive in to fill jobs. Residents also commute out, which helps when local jobs are scarce."]];
+  return "<div class='grid2'>"+C.map(([t,d])=>"<div class='card'><h3>"+t+"</h3><p class='muted'>"+d+"</p></div>").join("")+"</div><div class='btnrow'><button class='btn' data-tour='1'>Open tourism report</button></div>"; }
+FIXES.push(["Too few visitors","city","Connect a road or highway to the edge of the map, add attractions, and ease traffic."]);
+document.addEventListener("click",e=>{ const b=e.target.closest("[data-gname],[data-gview],[data-tour]"); if(!b) return;
+  if(b.dataset.gname!==undefined) askGateName(+b.dataset.gname);
+  else if(b.dataset.gview!==undefined){ const i=+b.dataset.gview; closePanel(); cam.z=Math.max(cam.z,1); centerOn(i%GRID+0.5,((i/GRID)|0)+0.5); showTileInfo(i%GRID,(i/GRID)|0,false); }
+  else { showPanel("city"); const c=$("#tourCard"); if(c) c.scrollIntoView(); } });
+
+
 // ---------------------------------------------------------------- toasts
 let alertTimer = null;
 function toast(title, text, kind, isBlocked){
@@ -5916,6 +6147,8 @@ function endPointer(e){
   if (gesture && !gesture.moved && !gesture.pinch && pointers.size === 0 && e.type === "pointerup"){
     const tt = screenToTile(p.x, p.y), tc = inBounds(tt.x,tt.y) ? S.tiles[anchorOf(idx(tt.x,tt.y))] : null;
     if (ghost>=0 && tc && idx(tt.x,tt.y)===ghost){ buildRamp(ghost); gesture=null; return; }
+    const vv = tool==="inspect" ? visitorAt(p.x,p.y) : null;
+    if (vv){ selectVisitor(vv); gesture=null; return; }
     const w = tool==="inspect" && !(tc && isBuilding(tc) && (tc.dmg||0)>REPAIR_AT) ? walkerAt(p.x,p.y) : null;
     if (w) selectWalker(w); else if (tool==="inspect" && tc && tc.k===K.WILD) askParcel(parcelOf(idx(tt.x,tt.y)));
     else { const t = screenToTile(p.x, p.y); if (inBounds(t.x, t.y)) applyTool(t.x, t.y); }
@@ -5982,6 +6215,8 @@ function migrateV5(s){ s.svc=blankSvc(); s.staff=Object.assign({},s.staff||{}); 
 // v6 -> v7: an empty rail network. Existing rail yards become freight stops once track touches them.
 function migrateV6(s){ s.rail=blankRail(); s.staff=Object.assign({},s.staff||{},{trainop:0}); s.fees=Object.assign({railfare:FEES.railfare.def,freight:FEES.freight.def},s.fees||{});
   for(const e of (s.ledger||[])){ if(e.rev){ e.rev.railFare=0; e.rev.freightFee=0; } if(e.exp) e.exp.rail=0; } s.v=7; return s; }
+// v7 -> v8: town entrances. A town with no road to the edge gets one short connection if a clear path exists.
+function migrateV7(s){ s.tour=blankTour(); starterGate(s.tiles); s.v=8; return s; }
 function applyLoaded(obj){
   let s = obj && obj.state ? obj.state : obj;
   if (!validateState(s)) return false;
@@ -5991,16 +6226,18 @@ function applyLoaded(obj){
   else if (ver===4 && s.tiles.length===CORE*CORE) s=migrateV4(s);
   else if (ver===5 && s.tiles.length===GRID*GRID) s=migrateV5(s);
   else if (ver===6 && s.tiles.length===GRID*GRID) s=migrateV6(s);
+  else if (ver===7 && s.tiles.length===GRID*GRID) s=migrateV7(s);
   else if (ver!==SAVE_VERSION || s.tiles.length!==GRID*GRID) return false;
   if (ver<5) s=migrateV5(s);
   if (ver<6) s=migrateV6(s);
+  if (ver<7) s=migrateV7(s);
   if (s.tiles.some(c=>!c || (c.k===K.BIZ && c.ref===undefined && !BIZ[c.b]) || (c.civic && !CIVIC[c.civic]))) return false;
   const fresh=blankState(scenarioById(s.scenario));
   const prev=S;
   try{
     S=Object.assign(fresh,s); S.v=SAVE_VERSION;
     const d=blankState(scenarioById(s.scenario));
-    for (const k of ["events","staff","fees", "research","funding","powers", "transit","rec","land","ferry","svc","rail"]) S[k]=Object.assign(d[k],s[k]||{});
+    for (const k of ["events","staff","fees", "research","funding","powers", "transit","rec","land","ferry","svc","rail","tour"]) S[k]=Object.assign(d[k],s[k]||{});
     rng = mulberry32((S.seed||1) + S.month*7919);
     capHomes(S.tiles);
     recompute(false);
@@ -6124,7 +6361,7 @@ window.GT = {
   startFire:(x,y)=>{const f=startFire(x===undefined?undefined:idx(x,y)); return f?f.id:null;}, fires:()=>svc().fires.map(f=>Object.assign({},f)),
   medCall:(x,y)=>{const m=medCall(x===undefined?undefined:idx(x,y)); return m?m.id:null;}, medAnswered:()=>medAnswered,
   startSnow, startOutage, plowed:()=>plowed.size,
-  version: SAVE_VERSION, release:"3.4.1", rampOffer:()=>ghost, buildRamp:i=>buildRamp(i,{silent:true}),
+  version: SAVE_VERSION, release:"3.4.2", gates:()=>TOUR.gates.map(g=>({i:g.i,x:g.i%GRID,y:(g.i/GRID)|0,d:g.d,hw:g.hw,open:g.open,name:gateName(g),visitors:g.visitors,traffic:g.traffic})), nameGate, visitLog:()=>Object.assign({},visitLog), rampOffer:()=>ghost, buildRamp:i=>buildRamp(i,{silent:true}),
   addLine, setLine, removeLine, autoLines, setSwitch, autoSwitches, railOverlay:on=>{showRail=!!on;},
   rail:()=>({tiles:RAIL.tiles.length,signals:RAIL.signals.slice(),junctions:RAIL.junctions.slice(),crossings:RAIL.crossings.slice(),stops:RAIL.stops.slice(),lines:RAIL.lines.map(l=>({id:l.id,kind:l.kind,run:l.run,col:l.col,ok:!!l.legs,riders:l.riders,loads:l.loads}))}),
   trains:()=>trains.map(t=>({id:t.id,line:t.line,state:t.state,s:t.s,trips:t.trips,tiles:t.state==="run"?t.p.slice(tailOf(t),headOf(t)+1):[]})),
