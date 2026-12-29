@@ -309,6 +309,9 @@ table.fin th,table.fin td{padding:4px 5px;} table.fin td.n{font-size:13px;}
 .dept{margin-bottom:18px;} .dhead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;} .dhead h3{margin:0;}
 .dstats{display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0;} .dauto{align-items:center;margin:0;}
 .rctl{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0;} .rctl .stepper .val{min-width:64px;} .rline{margin-top:10px;}
+#rampOffer{position:absolute;left:10px;bottom:64px;max-width:calc(100% - 80px);display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:var(--gt-navy-deep);color:var(--gt-text-on-navy);border:2px solid #7CF0A0;border-radius:10px;padding:6px 8px;font-weight:600;z-index:4;}
+#rampOffer[hidden]{display:none;}
+#rampOffer.top{bottom:auto;top:10px;max-width:calc(100% - 124px);} #toolhint.show~#rampOffer.top{top:70px;}
 </style><style>
 #gt-draft-preview{position:fixed;left:6px;top:6px;box-sizing:border-box;height:20px;padding:0 8px;margin:0;border:1px solid #C6A15B;border-radius:999px;background:rgba(17,28,46,.88);color:#F4EFE6;font:600 11px/18px "Source Sans 3",sans-serif;white-space:nowrap;pointer-events:none;user-select:none;-webkit-user-select:none;z-index:1000;}
 </style></head><body><div id="app">
@@ -328,6 +331,7 @@ table.fin th,table.fin td{padding:4px 5px;} table.fin td.n{font-size:13px;}
     <canvas id="map" aria-label="City map"></canvas>
     <div id="toolhint"><span id="toolhintText"></span><button class="nbtn" id="dragBtn" hidden aria-pressed="false">Drag: Pan</button><button class="nbtn" id="toolDone">Done</button></div>
     <button id="goalchip"></button>
+    <div id="rampOffer" hidden><span>Connect to the highway?</span><button class="btn" id="rampYes">Build ramp</button><button class="btn ghost" id="rampNo">Not now</button></div>
     <div id="mapbtns"><button class="nbtn" id="btnBell" aria-label="Notifications"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6v4l-2 4h16l-2-4V9a6 6 0 0 0-6-6z" fill="currentColor"/><circle cx="12" cy="19.5" r="2.2" fill="currentColor"/></svg><span id="bellCount" hidden>0</span></button><button class="nbtn" id="btnKey" aria-label="Help and map key" title="Help and map key">?</button></div>
     <div id="firstTip" role="status"><span class="bang">!</span><span>A yellow <b>!</b> means a building needs repairs. Tap it to see how to fix it.</span><button class="btn" id="tipKey">Help</button><button class="btn ghost" id="tipOk">Got it</button></div>
     <div id="zoomctl"><button class="nbtn" id="zin" aria-label="Zoom in">+</button><button class="nbtn" id="zout" aria-label="Zoom out">&minus;</button></div>
@@ -1592,9 +1596,9 @@ function roadPath(a,b){
   if (a===b) return [];
   rPrev.fill(-1); let h=0,t=0; rQ[t++]=a; rPrev[a]=a;
   while(h<t){ const c=rQ[h++]; if(c===b) break; const x=c%GRID,y=(c/GRID)|0;
-    for(let d=0;d<4;d++){ const nx=x+DIRS[d][0],ny=y+DIRS[d][1]; if(!inBounds(nx,ny)) continue; const n=ny*GRID+nx; if(rPrev[n]<0&&linked(c,n)){rPrev[n]=c;rQ[t++]=n;} } }
+    for(let d=0;d<4;d++){ const nx=x+DIRS[d][0],ny=y+DIRS[d][1]; if(!inBounds(nx,ny)) continue; let n=ny*GRID+nx; if(S.tiles[n].ov&&onDeck(S.tiles[n],d)){ n=hop(c,d); if(n<0) continue; } if(rPrev[n]<0&&(dist(c,n)>1||linked(c,n))){rPrev[n]=c;rQ[t++]=n;} } }
   if (rPrev[b]<0) return null;
-  const out=[]; for(let c=b;c!==a;c=rPrev[c]) out.push(c); return out.reverse();
+  const out=[]; for(let c=b;c!==a;c=rPrev[c]) out.push(c); out.reverse(); return WORLD.ov?fillHops([a].concat(out)).slice(1):out;
 }
 function orderStops(start,list){ const left=list.slice(), out=[]; let cur=start;
   while(left.length){ left.sort((a,b)=>dist(cur,a)-dist(cur,b)||a-b); cur=left.shift(); out.push(cur); } return out; }
@@ -1875,7 +1879,11 @@ function landBounds(){ let mx=1,my=1; for(const p of S.land.owned){ mx=Math.max(
 // ---------------------------------------------------------------- highways
 const isStreet=(x,y)=>isRoad(x,y)&&!S.tiles[idx(x,y)].hw;
 // Can traffic pass directly between two road tiles?
-function linked(a,b){ const A=S.tiles[a],B=S.tiles[b]; if(B.k!==K.ROAD) return false; return !!A.hw===!!B.hw||!!A.ramp||!!B.ramp; }
+function linked(a,b){ const A=S.tiles[a],B=S.tiles[b]; if(B.k!==K.ROAD) return false;
+  if(A.ov||B.ov){ const ax=Math.abs(a-b)===1?1:0;
+    if(A.hw&&B.hw) return !(A.ov&&ovAxis(A)===ax)&&!(B.ov&&ovAxis(B)===ax);
+    return ovAxis(A.ov?A:B)===ax; }
+  return !!A.hw===!!B.hw||!!A.ramp||!!B.ramp; }
 function hwTileOK(c){ if(c.rl) return false; return c.k===K.GRASS||c.k===K.TREE||c.k===K.WATER||(c.k>=4&&c.k<=6&&!c.lvl)||(c.k===K.ROAD&&!c.hw&&!c.stop); }
 function lineTiles(a,b){
   const out=[], dx=b.x-a.x, dy=b.y-a.y, h=Math.abs(dx)>=Math.abs(dy), n=Math.min(GRID,Math.abs(h?dx:dy)), s=(h?dx:dy)<0?-1:1;
@@ -1884,20 +1892,27 @@ function lineTiles(a,b){
 function roadCost(t,c){ const wet=c.k===K.WATER||!!c.br; return t==="highway"?HW_COST+(wet?BR_HW_COST:0):COST.road+(wet?BR_COST:0); }
 function placeLine(t,a,b,opts){
   if(t==="track") return placeRail(a,b,opts);
-  opts=opts||{}; if(S.over) return {ok:false,reason:"over"}; const L=lineTiles(a,b); let n=0, spent=0, why="", nb=0;
-  for(const [x,y] of L){ const c=S.tiles[idx(x,y)];
-    if(t==="highway"){ if(c.hw) continue; if(!hwTileOK(c)){ why="Something is in the way."; continue; }
-      const cost=roadCost(t,c); if(S.treasury<cost){ why="The treasury is too low."; break; }
-      spend(cost); spent+=cost; S.tiles[idx(x,y)]={k:K.ROAD,lvl:0,dmg:0,hw:1}; if(c.k===K.WATER||c.br){ S.tiles[idx(x,y)].br=1; nb++; } n++; }
-    else { if(!canPlace("road",x,y)) continue; const cost=roadCost(t,c); if(S.treasury<cost){ why="The treasury is too low."; break; }
-      spend(cost); spent+=cost; S.tiles[idx(x,y)]={k:K.ROAD,lvl:0,dmg:0}; if(c.k===K.WATER){ S.tiles[idx(x,y)].br=1; nb++; } if(c.rl) S.tiles[idx(x,y)].rl=1; n++; } }
-  if(!n){ if(!opts.silent&&why) blocked("Cannot build here",why); return {ok:false,reason:why}; }
+  opts=opts||{}; if(S.over) return {ok:false,reason:"over"};
+  const P=planLine(t,a,b), fresh=[]; let n=0, spent=0, why="", nb=0, no=0, meet=-1;
+  for(const q of P.L){ const c=S.tiles[q.i];
+    if(q.act==="no"){ why=q.why; continue; } if(q.act==="meet"){ meet=q.i; continue; } if(q.act==="skip") continue;
+    if(S.treasury<q.cost){ why=q.act==="over"?"The treasury is too low for an overpass ("+fmtMoney(q.cost)+").":"The treasury is too low."; break; }
+    spend(q.cost); spent+=q.cost; n++;
+    if(t==="highway"){ const o={k:K.ROAD,lvl:0,dmg:0,hw:1}; if(c.k===K.WATER||c.br){ o.br=1; nb++; } if(q.act==="over"){ o.ov=ovCode((P.ax+1)%2); no++; } S.tiles[q.i]=o; fresh.push(q.i); }
+    else if(q.act==="over"){ c.ov=ovCode(P.ax); no++; }
+    else { const o={k:K.ROAD,lvl:0,dmg:0}; if(c.k===K.WATER){ o.br=1; nb++; } if(c.rl) o.rl=1; S.tiles[q.i]=o; fresh.push(q.i); } }
+  if(!n){ if(meet>=0&&!why) return roadOnHighway(meet,opts); if(!opts.silent&&why) blocked(t==="road"?"No road connection":"Cannot build here",why); return {ok:false,reason:why}; }
   afterBuild();
-  if(nb&&!opts.silent) toast("Bridge built",nb+(nb>1?" bridge tiles":" bridge tile")+" at "+fmtMoney(roadCost(t,{k:K.WATER}))+" each, with "+fmtFull(t==="highway"?BR_HW_UPKEEP:BR_UPKEEP)+"/mo extra upkeep per tile.","info");
-  if(t==="highway"&&!opts.silent&&!WORLD.ramps) toast("Tip: add ramps","Place a Highway Ramp between the highway and a normal road so traffic can use it.","info");
-  return {ok:true,count:n,cost:spent};
+  if(!opts.silent){
+    if(nb) toast("Bridge built",nb+(nb>1?" bridge tiles":" bridge tile")+" at "+fmtMoney(roadCost(t,{k:K.WATER}))+" each, with "+fmtFull(t==="highway"?BR_HW_UPKEEP:BR_UPKEEP)+"/mo extra upkeep per tile.","info");
+    if(no) toast("Overpass built","The road crosses over the highway.","good");
+    if(why) toast("Connection incomplete",why,"warn");
+    suggestRamp(fresh,t==="highway");
+    if(t==="highway"&&!WORLD.ramps&&ghost<0) toast("Tip: add ramps","Build a road up to the highway, then accept the ramp that appears.","info");
+  }
+  return {ok:true,count:n,cost:spent,overpasses:no};
 }
-function rampOK(x,y){ const c=S.tiles[idx(x,y)]; if(c.rl) return false; if(!(c.k===K.GRASS||c.k===K.TREE||(c.k>=4&&c.k<=6&&!c.lvl)||(c.k===K.ROAD&&!c.hw&&!c.ramp&&!c.stop&&!c.br))) return false; return DIRS.some(([dx,dy])=>isRoad(x+dx,y+dy)&&S.tiles[idx(x+dx,y+dy)].hw); }
+function rampOK(x,y){ const c=S.tiles[idx(x,y)]; if(c.rl) return false; if(!(c.k===K.GRASS||c.k===K.TREE||(c.k>=4&&c.k<=6&&!c.lvl)||(c.k===K.ROAD&&!c.hw&&!c.ramp&&!c.stop&&!c.br))) return false; return DIRS.some(([dx,dy])=>isRoad(x+dx,y+dy)&&S.tiles[idx(x+dx,y+dy)].hw&&!S.tiles[idx(x+dx,y+dy)].ov); }
 // Cheapest path for vehicles: highways cost less, so drivers prefer them.
 const vDist=new Float32Array(GRID*GRID), vPrev=new Int32Array(GRID*GRID);
 function drivePath(a,b,out){
@@ -1907,10 +1922,14 @@ function drivePath(a,b,out){
   const bk=[[a]];
   outer: for(let d=0;d<bk.length;d++){ const L=bk[d]; if(!L) continue;
     for(let q=0;q<L.length;q++){ const c=L[q]; if(vDist[c]!==d) continue; if(c===b) break outer; const x=c%GRID,y=(c/GRID)|0;
-      for(let k=0;k<4;k++){ const nx=x+DIRS[k][0],ny=y+DIRS[k][1]; if(!inBounds(nx,ny)) continue; const n=ny*GRID+nx; if(!linked(c,n)) continue;
-        const nd=d+(S.tiles[n].hw?1:2); if(nd<vDist[n]){ vDist[n]=nd; vPrev[n]=c; (bk[nd]||(bk[nd]=[])).push(n); } } } }
+      for(let k=0;k<4;k++){ const nx=x+DIRS[k][0],ny=y+DIRS[k][1]; if(!inBounds(nx,ny)) continue; let n=ny*GRID+nx; if(!linked(c,n)) continue;
+        let nd=d+(S.tiles[n].hw?1:2);
+        if(S.tiles[n].ov&&onDeck(S.tiles[n],k)){ n=hop(c,k); if(n<0) continue; nd=d+2*dist(c,n); }
+        if(nd<vDist[n]){ vDist[n]=nd; vPrev[n]=c; (bk[nd]||(bk[nd]=[])).push(n); } } } }
   if(vPrev[b]<0) return false;
-  for(let c=b;c!==a;c=vPrev[c]) out.push(c); out.reverse(); return true;
+  let p=[]; for(let c=b;c!==a;c=vPrev[c]) p.push(c); p.reverse();
+  if(WORLD.ov) p=fillHops([a].concat(p)).slice(1);
+  for(const c of p) out.push(c); return true;
 }
 
 // ---------------------------------------------------------------- water
@@ -1949,9 +1968,9 @@ let WORLD={hw:0,ramps:0,piers:[],ports:[],ferries:[],water:[],freight:[],edges:[
 function isFreight(c){ return c.k===K.IND||(c.k===K.BIZ&&(BIZ[c.b].cat==="ind"||BIZ[c.b].cat==="ag")&&!BIZ[c.b].fx.o); }
 function computeWorld(P,households){
   if(!S.land) S.land=blankLand(); if(!S.ferry) S.ferry=blankFerry();
-  const W={hw:0,ramps:0,piers:[],ports:[],ferries:[],water:[],freight:[],edges:[],trade:{},noisy:0,towers:0,uni:0,br:0,brHw:0};
+  const W={hw:0,ramps:0,piers:[],ports:[],ferries:[],water:[],freight:[],edges:[],trade:{},noisy:0,towers:0,uni:0,br:0,brHw:0,ov:0};
   const [bx,by]=landBounds();
-  for(const i of P.roads){ const c=S.tiles[i],x=i%GRID,y=(i/GRID)|0; if(c.hw) W.hw++; if(c.br){ if(c.hw) W.brHw++; else W.br++; } if(c.ramp) W.ramps++;
+  for(const i of P.roads){ const c=S.tiles[i],x=i%GRID,y=(i/GRID)|0; if(c.hw) W.hw++; if(c.br){ if(c.hw) W.brHw++; else W.br++; } if(c.ramp) W.ramps++; if(c.ov) W.ov++;
     if(x<=4||y<=4||x>=bx-5||y>=by-5) W.edges.push(i); }
   P.streets=P.roads.filter(i=>!S.tiles[i].hw);
   if(!W.edges.length&&P.roads.length) W.edges.push(P.roads[0],P.roads[P.roads.length-1]);
@@ -1994,7 +2013,7 @@ function computeWorld(P,households){
   tr.commuteMin=Math.max(6,Math.round(12+18*tr.congestion+10*(P.farShare||0)*(1-tr.share)-6*tr.share-(W.ramps?Math.min(4,W.hw/8):0)));
   tr.upkeep+=W.ferries.length*FERRY_UPKEEP;
   if(W.uni) tr.eduTarget=clamp(tr.eduTarget+15,0,100);
-  S.stats.world={hw:W.hw,ramps:W.ramps,hwUpkeep:W.hw*HW_UPKEEP+W.ramps*RAMP_UPKEEP+W.brHw*BR_HW_UPKEEP,bridges:W.br+W.brHw,brUpkeep:W.br*BR_UPKEEP,piers:W.piers.length,ports:W.ports.length,ferries:W.ferries.length,served,ships,
+  S.stats.world={hw:W.hw,ramps:W.ramps,hwUpkeep:W.hw*HW_UPKEEP+W.ramps*RAMP_UPKEEP+W.brHw*BR_HW_UPKEEP+W.ov*OV_UPKEEP,overpasses:W.ov,bridges:W.br+W.brHw,brUpkeep:W.br*BR_UPKEEP,piers:W.piers.length,ports:W.ports.length,ferries:W.ferries.length,served,ships,
     waterUpkeep:cc("dock")*CIVIC.dock.upkeep+cc("marina")*CIVIC.marina.upkeep+cc("port")*CIVIC.port.upkeep,
     tradeBoost:Math.min(0.08,served*0.012)+(W.ramps?Math.min(0.03,W.hw/1000):0),
     noise:P.homes.length?W.noisy/P.homes.length:0,towers:W.towers,marinas:cc("marina"),docks:cc("dock")};
@@ -2405,6 +2424,99 @@ function computeRail(P,households){
 function railUplift(i){ let u=0; for(const s of RAIL.live){ const d=dist(s,i); if(d<=RAIL_REACH) u=Math.max(u,0.15*(1-d/(RAIL_REACH+4))); } return u; }
 function tickRail(){ const r=S.stats.rail; if(!livePlay()&&r&&r.loads){ railS().delivered+=r.loads; } }
 
+
+// ---------------------------------------------------------------- v3.4.1: ramps and overpasses
+const OV_COST=25000, OV_UPKEEP=100;
+const tileAt=(i,d)=>{ const x=i%GRID+DIRS[d][0], y=((i/GRID)|0)+DIRS[d][1]; return inBounds(x,y)?idx(x,y):-1; };
+const hwAt=(i,d)=>{ const n=tileAt(i,d); return n>=0&&S.tiles[n].k===K.ROAD&&!!S.tiles[n].hw; };
+const stAt=(i,d)=>{ const n=tileAt(i,d); return n>=0&&S.tiles[n].k===K.ROAD&&!S.tiles[n].hw; };
+// Axis of travel for the road on an overpass: 0 vertical, 1 horizontal.
+const ovAxis=c=>c.ov===1?1:0;
+const onDeck=(c,d)=>!!c.ov&&(d&1)===ovAxis(c);
+// Step from a in direction d, hopping straight over any overpass deck. Returns the landing tile or -1.
+function hop(a,d){ let n=tileAt(a,d); if(n<0||!linked(a,n)) return -1; let c=a;
+  while(onDeck(S.tiles[n],d)){ c=n; n=tileAt(c,d); if(n<0||!linked(c,n)) return -1; } return n; }
+function fillHops(p){ if(!WORLD.ov) return p; const o=[]; for(let k=0;k<p.length;k++){ if(k){ let c=p[k-1]; const n=p[k], s=Math.abs(n-c)<GRID?Math.sign(n-c):Math.sign(n-c)*GRID; while((c+=s)!==n) o.push(c); } o.push(p[k]); } return o; }
+
+// Can a road running along axis ax pass over highway tile i?
+function ovWhy(i,ax){ const c=S.tiles[i];
+  if(c.br) return "An overpass cannot be built on a highway bridge.";
+  if(hwAt(i,ax)||hwAt(i,ax+2)) return "An overpass must cross a straight highway at a right angle.";
+  return ""; }
+const ovCode=ax=>ax?1:2;
+function rampWhy(i){ const c=S.tiles[i], x=i%GRID, y=(i/GRID)|0;
+  if(rampOK(x,y)) return "";
+  if(c.ramp) return "There is already a ramp here.";
+  if(c.br) return "Ramps cannot be built on a bridge.";
+  if(c.rl) return "Ramps cannot be built on rail track.";
+  if(c.stop) return "Remove the bus stop before adding a ramp here.";
+  if(c.k>=K.RES) return "A building is in the way. Ramps need open land or road.";
+  if([0,1,2,3].some(d=>hwAt(i,d)&&S.tiles[tileAt(i,d)].ov)) return "A ramp cannot join the highway under an overpass.";
+  return "A ramp must sit on the tile right beside a highway."; }
+const rampable=(i,d)=>hwAt(i,d)&&!S.tiles[tileAt(i,d)].ov;
+function buildRamp(i,opts){ opts=opts||{}; const no=(t,w)=>opts.silent?{ok:false,blocked:true,reason:w}:blocked(t,w);
+  if(S.over) return {ok:false};
+  const w=rampWhy(i); if(w) return no("No ramp connection",w);
+  if(S.treasury<RAMP_COST) return no("Not enough funds","A highway ramp costs "+fmtMoney(RAMP_COST)+".");
+  spend(RAMP_COST); S.tiles[i]={k:K.ROAD,lvl:0,dmg:S.tiles[i].dmg||0,ramp:1}; hideGhost(); afterBuild();
+  if(!opts.silent) toast("Ramp connected",[0,1,2,3].some(d=>stAt(i,d))?"Traffic can now use the highway here.":"Now join a road to this ramp so traffic can reach it.","good");
+  return {ok:true}; }
+function buildOverpass(i,ax,opts){ opts=opts||{}; const no=(t,w)=>opts.silent?{ok:false,blocked:true,reason:w}:blocked(t,w);
+  const w=ovWhy(i,ax); if(w) return no("No road connection",w);
+  if(S.treasury<OV_COST) return no("Not enough funds","An overpass costs "+fmtMoney(OV_COST)+".");
+  spend(OV_COST); S.tiles[i].ov=ovCode(ax); hideGhost(); afterBuild();
+  if(!opts.silent) toast("Overpass built","The road now crosses over the highway.","good"); return {ok:true}; }
+// Best ramp spot beside highway tile h.
+function rampBeside(h){ let best=-1,bs=-1;
+  for(let d=0;d<4;d++){ const n=tileAt(h,d); if(n<0||!rampOK(n%GRID,(n/GRID)|0)) continue; const s=(stAt(h,d)?4:0)+([0,1,2,3].some(e=>stAt(n,e))?2:0)+(hwAt(h,(d+1)%4)||hwAt(h,(d+3)%4)?1:0); if(s>bs){bs=s;best=n;} } return best; }
+// The Road tool used on a highway tile.
+function roadOnHighway(i,opts){ opts=opts||{}; const c=S.tiles[i], no=w=>opts.silent?{ok:false,reason:w}:blocked("No road connection",w);
+  if(c.ov) return {ok:false,reason:"already"};
+  for(const ax of [0,1]) if(stAt(i,ax)&&stAt(i,ax+2)&&!ovWhy(i,ax)) return buildOverpass(i,ax,opts);
+  for(let d=0;d<4;d++) if(stAt(i,d)&&S.tiles[tileAt(i,d)].ramp) return no("This highway is already connected here.");
+  for(let d=0;d<4;d++) if(stAt(i,d)){ const n=tileAt(i,d), w=rampWhy(n); if(w) return no(w); if(!opts.silent) offerRamp(n); return {ok:false,offer:n}; }
+  return no("End a road beside the highway for a ramp, or drag across it for an overpass."); }
+function rampNear(i,r){ const x=i%GRID,y=(i/GRID)|0; for(let j=-r;j<=r;j++) for(let k=-r;k<=r;k++) if(inBounds(x+k,y+j)&&S.tiles[idx(x+k,y+j)].ramp) return true; return false; }
+// After new road or highway tiles are laid, suggest one ramp where they meet.
+function suggestRamp(fresh,isHw){
+  if(!WORLD.hw) return;
+  const cand=[];
+  for(const f of fresh) for(let d=0;d<4;d++){ const r=isHw?tileAt(f,d):f, to=isHw?(d+2)%4:d; if(r<0) continue; const c=S.tiles[r];
+    if(c.k!==K.ROAD||c.hw||c.ramp||!hwAt(r,to)) continue;
+    const back=(to+2)%4, side=(stAt(r,(to+1)%4)||stAt(r,(to+3)%4));
+    if(S.tiles[tileAt(r,to)].ov) continue;
+    if(side&&!stAt(r,back)) continue; // a road running alongside
+    cand.push(r); }
+  if(!cand.length) return;
+  const r=cand.find(r=>!rampNear(r,2)); if(r===undefined) return;
+  const w=rampWhy(r); if(w){ toast("Road not connected",w,"warn"); return; }
+  offerRamp(r);
+}
+let ghost=-1;
+function offerRamp(i){ ghost=i; const b=$("#rampOffer"); b.hidden=false; $("#rampYes").textContent="Build ramp "+fmtMoney(RAMP_COST); }
+function hideGhost(){ ghost=-1; const b=$("#rampOffer"); if(b) b.hidden=true; }
+// Plan a straight drag. Returns per-tile actions.
+function planLine(t,a,b){
+  const L=lineTiles(a,b), ax=L.length>1&&L[0][1]===L[1][1]?1:0, out=[];
+  L.forEach(([x,y],k)=>{ const i=idx(x,y), c=S.tiles[i]; let act="",why="",cost=0;
+    const inside=k>0&&k<L.length-1;
+    if(t==="highway"){
+      if(c.hw) act="skip";
+      else if(!hwTileOK(c)){ act="no"; why=c.rl?"A highway cannot cross rail track.":c.stop?"Remove the bus stop in the way first.":"Something is in the way of the highway."; }
+      else { act="build"; cost=roadCost(t,c); const p=(ax+1)%2;
+        if(c.k===K.ROAD&&L.length>1&&!c.br&&!c.ramp&&stAt(i,p)&&stAt(i,p+2)&&!stAt(i,ax)&&!stAt(i,ax+2)){ act="over"; cost+=OV_COST; } }
+    } else if(c.hw){
+      if(c.ov&&ovAxis(c)===ax) act="skip";
+      else if(c.ov){ act="no"; why="An overpass already crosses here."; }
+      else if(inside){ why=ovWhy(i,ax); if(why) act="no"; else { act="over"; cost=OV_COST; } }
+      else act="meet";
+    } else if(c.k===K.ROAD) act="skip";
+    else if(canPlace("road",x,y)){ act="build"; cost=roadCost(t,c); }
+    else { act="no"; why=c.k===K.WILD?"Buy that land first.":c.rl?"A road cannot run along rail track.":"A building is in the way."; }
+    out.push({x,y,i,act,why,cost}); });
+  return {L:out,ax};
+}
+
 function maybeEvent(){
   if (S.month < 3) return;
   const r = rng();
@@ -2581,6 +2693,7 @@ function tileName(c){
   if (c.k===K.WATER) return c.sea?"Coast":c.lake?"Lake":"River";
   if (c.k===K.WILD) return "Unclaimed land";
   if (c.k===K.TREE) return c.hill?"Hills":"Woods";
+  if (c.ov) return "Overpass";
   if (c.k===K.ROAD && c.br && !c.stop) return c.hw?"Highway Bridge":"Bridge";
   if (c.k===K.ROAD) return c.hw?"Highway":c.ramp?"Highway Ramp":c.stop?"Bus Stop":"Road";
   if (c.lvl>=4 && c.k===K.COM) return (c.lvl===4?"High-Rise Office":"Skyscraper")+", level "+c.lvl;
@@ -2611,7 +2724,8 @@ function canPlace(t,x,y){
   if (t==="signal") return signalOK(c)&&bits(railMask(idx(x,y)))<3;
   if (c.rl){ if (t==="bulldoze") return true; if (t==="road") return c.k===K.GRASS; return false; }
   if (t==="highway") return hwTileOK(c);
-  if (t==="ramp") return rampOK(x,y);
+  if (t==="ramp") return rampOK(x,y)||(!!c.hw&&!c.ov&&rampBeside(idx(x,y))>=0);
+  if (t==="road"&&c.hw&&!c.ov) return true;
   if (t==="busstop") return c.k===K.ROAD && !c.stop && !c.hw && !c.ramp;
   if (t==="bulldoze") return c.k!==K.GRASS && c.k!==K.WATER && c.k!==K.CHURCH && c.civic!=="hall";
   if (t==="road") return c.k===K.GRASS||c.k===K.TREE||c.k===K.WATER||((c.k>=4&&c.k<=6)&&!c.lvl);
@@ -2646,9 +2760,8 @@ function applyTool(x, y, opts){
   if (tool==="highway") return placeLine("highway",{x,y},{x,y},opts);
   if (tool==="ramp"){
     if (c.ramp) return { ok:false, reason:"already" };
-    if (!rampOK(x,y)) return no("Cannot build here","Place a ramp on open land or a road right next to a highway.");
-    if (S.treasury<RAMP_COST) return no("Not enough funds","A ramp costs "+fmtMoney(RAMP_COST)+".");
-    spend(RAMP_COST); S.tiles[i]={k:K.ROAD,lvl:0,dmg:0,ramp:1}; selected={x,y}; selWalker=null; afterBuild(); return {ok:true};
+    let r=i; if(c.hw){ r=c.ov?-1:rampBeside(i); if(r<0) return no("No ramp connection",c.ov?"A ramp cannot join the highway under an overpass.":"There is no open tile beside this highway for a ramp."); }
+    const prev=selected; selected={x:r%GRID,y:(r/GRID)|0}; selWalker=null; const res=buildRamp(r,opts); if(!res.ok) selected=prev; return res;
   }
   if (c.k===K.WATER && tool!=="road") return no("Cannot build here", "You cannot build on water.");
   if (c.civic==="hall") return no("Protected building", "Town Hall cannot be changed.");
@@ -2675,7 +2788,8 @@ function applyTool(x, y, opts){
     return done();
   }
   if (tool==="road"){
-    if (c.k===K.ROAD) return { ok:false, reason:"already" };
+    if (c.hw) return roadOnHighway(i,opts);
+    if (c.k===K.ROAD){ if(!opts.silent) suggestRamp([i],false); return { ok:false, reason:"already" }; }
     if (c.k===K.CIVIC || c.k===K.PARK) return no("Public land", "Bulldoze the public building before building a road here.");
     if (isOccupiedPrivate(c)){
       const mv = marketValue(c,x,y);
@@ -2689,7 +2803,7 @@ function applyTool(x, y, opts){
     const cost = roadCost("road",c);
     if (S.treasury < cost) return no("Not enough funds", (c.k===K.WATER?"A bridge tile costs ":"A road costs ")+fmtMoney(cost)+".");
     spend(cost); S.tiles[i]={k:K.ROAD,lvl:0,dmg:0}; if(c.rl) S.tiles[i].rl=1; if(c.k===K.WATER){ S.tiles[i].br=1; if(!opts.silent&&!DIRS.some(([a,b])=>isRoad(x+a,y+b)&&S.tiles[idx(x+a,y+b)].br)) toast("Bridge","Each bridge tile costs "+fmtMoney(cost)+" plus "+fmtFull(BR_UPKEEP)+"/mo extra upkeep.","info"); }
-    return done();
+    const res=done(); if(!opts.silent) suggestRamp([i],false); return res;
   }
   const b=BIZ[tool];
   if (b){
@@ -2716,6 +2830,7 @@ function applyTool(x, y, opts){
     if (!TOWN.stations.length && !opts.silent) toast("Bus stop placed","Build a bus station to start service.","warn");
     return done();
   }
+  if (tool==="bulldoze" && c.ov){ delete c.ov; return done(); }
   if (tool==="bulldoze" && c.k===K.ROAD && c.stop){ delete c.stop; return done(); }
   const def = CIVIC[tool] && tool!=="hall" ? CIVIC[tool] : null;
   if (def){
@@ -3348,7 +3463,7 @@ function renderChunk(cx,cy){
   if (!ch){ ch=chunks[key]={c:mkCanvas(CH*TS*GS,CH*TS*GS)}; }
   let sig=7;
   for (let j=-1;j<=CH;j++) for (let i=-1;i<=CH;i++){ const x=cx*CH+i, y=cy*CH+j; if (!inBounds(x,y)) continue; const c=S.tiles[idx(x,y)];
-    sig=Math.imul(sig,31)+(c.k*8+(c.lvl>0?1:0)+((c.dmg||0)>60?4:(c.dmg||0)>35?2:0)+(c.hw?128:0)+(c.rl?64:0)+(c.ramp?256:0)+(c.ref!==undefined?c.ref*512:0)+(c.b?strHash(c.b):0)+(c.civic?strHash(c.civic):0))|0; }
+    sig=Math.imul(sig,31)+(c.k*8+(c.lvl>0?1:0)+((c.dmg||0)>60?4:(c.dmg||0)>35?2:0)+(c.hw?128:0)+(c.rl?64:0)+(c.ramp?256:0)+(c.ov?c.ov*4096:0)+(c.ref!==undefined?c.ref*512:0)+(c.b?strHash(c.b):0)+(c.civic?strHash(c.civic):0))|0; }
   if (ch.sig===sig){ ch.ver=groundVer; return ch; } ch.sig=sig;
   const g=ch.c.getContext("2d"); g.setTransform(GS,0,0,GS,0,0);
   for (let j=0;j<CH;j++) for (let i=0;i<CH;i++){
@@ -3418,7 +3533,7 @@ function rawSpriteFor(c,i){
 }
 const rowAgents=[]; let sortLog=null;
 const byCol=(a,b)=>((a.x/TS)|0)-((b.x/TS)|0)||((a.type?0:1)-(b.type?0:1))||a.y-b.y;
-function drawAgent(w,y){ if (w.spr){ drawCar(w); return; } if (w.type){ drawVehicle(w); return; } const t=y*GRID+clamp((w.x/TS)|0,0,GRID-1); if (++tileCount[t]<=PER_TILE || w===selWalker){ drawWalker(w); walkersDrawn++; } }
+function drawAgent(w,y){ if(w._under) return; if (w.spr){ drawCar(w); return; } if (w.type){ drawVehicle(w); return; } const t=y*GRID+clamp((w.x/TS)|0,0,GRID-1); if (++tileCount[t]<=PER_TILE || w===selWalker){ drawWalker(w); walkersDrawn++; } }
 function drawSprite(s,x,yBottom){ ctx.drawImage(s.c, x*TS-s.ax, (yBottom+1)*TS-s.ay, s.w, s.h); }
 
 const rowBuckets=[], badgeQ=[], tileCount=new Uint8Array(GRID*GRID);
@@ -3440,7 +3555,7 @@ function draw(){
   }
   const yEnd=Math.min(GRID-1,y1+6), xs=Math.max(0,x0-3);
   drawSnow(x0,x1,y0,y1); drawBridges("under",x0,x1,y0,y1); drawBoats(); drawBridges("deck",x0,x1,y0,y1); drawSnow(x0,x1,y0,y1,true);
-  badgeQ.length=0; drawRoutes(); drawRailOverlay(); bucketVehicles(x0,x1,y0,yEnd); bucketTrains(x0,x1,y0,yEnd);
+  badgeQ.length=0; drawRoutes(); drawRailOverlay(); bucketVehicles(x0,x1,y0,yEnd); bucketTrains(x0,x1,y0,yEnd); syncOvers();
   const selA=selected&&!selWalker?anchorOf(idx(selected.x,selected.y)):-1, hovA=hover&&inBounds(hover.x,hover.y)?anchorOf(idx(hover.x,hover.y)):-1;
   for (let y=y0;y<=yEnd;y++){ if(!rowBuckets[y]) rowBuckets[y]=[]; rowBuckets[y].length=0; }
   walkersDrawn=0; if (z>=PED_ZOOM) for (const w of walkers){ if (w.inside) continue; const r=clamp((w.y/TS)|0,0,GRID-1); if (r>=y0&&r<=yEnd&&w.x>x0*TS-20&&w.x<(x1+1)*TS+20) rowBuckets[r].push(w); }
@@ -3454,6 +3569,7 @@ function draw(){
     for (let q=0;q<vb.length;q++) ag.push(vb[q]);
     for (let q=0;q<bk.length;q++) if (!bk[q].tend) ag.push(bk[q]);
     if (ag.length>1) ag.sort(byCol);
+    if (OVERS.length){ for(const w of ag) w._under=false; drawOvers(ag,0,y,x0,x1); }
     let ai=0;
     for (let x=xs;x<=x1;x++){
       while (ai<ag.length && (ag[ai].x/TS|0)<=x) drawAgent(ag[ai++],y);
@@ -3471,10 +3587,11 @@ function draw(){
     }
     while (ai<ag.length) drawAgent(ag[ai++],y);
     if (BRIDGES.length) drawBridgeFront(y,x0,x1);
+    if (OVERS.length){ drawOverFront(y,x0,x1); for(const w of ag) w._under=false; }
   }
   for (let y=y0;y<=yEnd;y++) for (const w of rowBuckets[y]) if (w.tend) drawTending(w);
   // overlays
-  drawCoverage(); drawSparkles(); drawIncidents(); drawParcelLabels(); drawDragLine();
+  drawCoverage(); drawSparkles(); drawIncidents(); drawParcelLabels(); drawDragLine(); drawGhost();
   badgesDrawn=badgeQ.length;
   for (const [b,bx,by] of badgeQ) drawBadge(ctx,bx+b.x,by+b.y,b.icon,b.col,b.r);
   if (selWalker){ ctx.strokeStyle="#E3C98A"; ctx.lineWidth=2.5/z; ctx.beginPath(); ctx.arc(selWalker.x,selWalker.y-6,11,0,7); ctx.stroke(); }
@@ -3510,10 +3627,10 @@ function findPath(a,b,out){
   out.length=0; if (a===b) return true;
   bfsPrev.fill(-1); let h=0,t=0; bfsQ[t++]=a; bfsPrev[a]=a;
   while(h<t){ const c=bfsQ[h++]; if(c===b) break; const x=c%GRID,y=(c/GRID)|0;
-    for(let d=0;d<4;d++){ const nx=x+DIRS[d][0],ny=y+DIRS[d][1]; if(!inBounds(nx,ny)) continue; const n=ny*GRID+nx; if(bfsPrev[n]<0&&S.tiles[n].k===K.ROAD&&!S.tiles[n].hw){bfsPrev[n]=c;bfsQ[t++]=n;} } }
+    for(let d=0;d<4;d++){ const nx=x+DIRS[d][0],ny=y+DIRS[d][1]; if(!inBounds(nx,ny)) continue; let n=ny*GRID+nx; if(S.tiles[n].ov&&onDeck(S.tiles[n],d)){ n=hop(c,d); if(n<0) continue; } if(bfsPrev[n]<0&&S.tiles[n].k===K.ROAD&&!S.tiles[n].hw){bfsPrev[n]=c;bfsQ[t++]=n;} } }
   if (bfsPrev[b]<0) return false;
   for(let c=b;c!==a;c=bfsPrev[c]) out.push(c);
-  out.reverse(); return true;
+  out.reverse(); if(WORLD.ov){ const p=fillHops([a].concat(out)); out.length=0; for(let k=1;k<p.length;k++) out.push(p[k]); } return true;
 }
 function validPlace(p){ return p && S.tiles[p.acc].k===K.ROAD && S.tiles[p.i].lvl>0 && S.tiles[p.i].k>=K.RES; }
 function nextTrip(w){
@@ -3783,9 +3900,9 @@ function dayPhase(){ const t=dayClock%DAY_LEN; return t<16?"morning":(t>=24&&t<4
 function getV(type){ const v=vPool.pop()||{path:[]}; Object.assign(v,{id:vSeq++,type,pi:0,wait:0,dir:1,hidden:false,riders:0,route:null,school:null,halts:null,leg:"",kind:"home",home:null,work:null,dest:null,boarded:0,job:0,base:0,second:false}); v.path.length=0; vehicles.push(v); return v; }
 function dropV(i){ vPool.push(vehicles[i]); vehicles.splice(i,1); }
 function dirOf(a,b){ const d=b-a; return d===1?1:d===-1?3:d>0?2:0; }
-const laneOf=(t,v)=>S.tiles[t].hw?(v&&v.id%2?8:18):LANE;
-function laneX(t,d,v){ return (t%GRID)*TS+32-DIRS[d][1]*laneOf(t,v); }
-function laneY(t,d,v){ return ((t/GRID)|0)*TS+32+DIRS[d][0]*laneOf(t,v); }
+const laneOf=(t,v,d)=>S.tiles[t].hw&&!onDeck(S.tiles[t],d)?(v&&v.id%2?8:18):LANE;
+function laneX(t,d,v){ return (t%GRID)*TS+32-DIRS[d][1]*laneOf(t,v,d); }
+function laneY(t,d,v){ return ((t/GRID)|0)*TS+32+DIRS[d][0]*laneOf(t,v,d); }
 function putV(v,t,d){ v.t=t; v.dir=d; v.x=laneX(t,d,v); v.y=laneY(t,d,v); }
 function carTrip(v){
   const r=Math.random(); let dest,kind;
@@ -3870,7 +3987,7 @@ function updateVehicles(dt){
     const n=v.path[v.pi];
     if(S.tiles[n].k!==K.ROAD){ v.path.length=0; v.pi=0; if(v.type==="bus"){ v.wait=1; } continue; }
     v.dir=dirOf(v.t,n);
-    const tx=laneX(n,v.dir,v), ty=laneY(n,v.dir,v), hw=S.tiles[n].hw, dx=tx-v.x, dy=ty-v.y, d=Math.hypot(dx,dy);
+    const tx=laneX(n,v.dir,v), ty=laneY(n,v.dir,v), hw=S.tiles[n].hw&&!onDeck(S.tiles[n],v.dir), dx=tx-v.x, dy=ty-v.y, d=Math.hypot(dx,dy);
     // keep a gap behind the vehicle ahead in the same lane
     const ahead=laneOcc.get(n*4+v.dir); let blockedBy=false;
     if(!hw&&!v.job&&ahead&&ahead.length>1&&(v.stuck||0)<2.5) for(const o of ahead){ if(o===v) continue; const od=Math.hypot(tx-o.x,ty-o.y); if((od<d||(od===d&&o.id<v.id))&&d-od<(o.type==="car"?20:28)){ blockedBy=true; break; } }
@@ -4069,22 +4186,42 @@ function drawWildTile(g,x,y,px,py){ const p=parcelOf(idx(x,y)); g.fillStyle=WILD
   g.fillStyle="rgba(20,28,40,0.35)"; g.fillRect(px,py,TS,TS);
   if((x+y)%2){ g.fillStyle="rgba(255,255,255,0.04)"; g.fillRect(px,py,TS,TS); }
   g.fillStyle="rgba(227,201,138,0.6)"; if(x%PARCEL===0) g.fillRect(px,py,3,TS); if(y%PARCEL===0) g.fillRect(px,py,TS,3); }
+// Draw in a frame where direction d points up.
+function faceUp(g,px,py,d,fn){ g.save(); g.translate(px+32,py+32); g.rotate(d*Math.PI/2); fn(); g.restore(); }
+function paintRamp(g,px,py,on,toHw){
+  const arm=(d,w,col)=>faceUp(g,px,py,d,()=>{ g.fillStyle=col; g.fillRect(-w/2,-32,w,32+w/2); });
+  const ds=[0,1,2,3].filter(d=>on[d]);
+  for(const d of ds) arm(d,32,"#CFC7B6");
+  for(const d of ds) if(toHw[d]) faceUp(g,px,py,d,()=>{ g.fillStyle="#CFC7B6"; g.beginPath(); g.moveTo(-30,-32); g.lineTo(30,-32); g.quadraticCurveTo(16,-26,16,-12); g.lineTo(-16,-12); g.quadraticCurveTo(-16,-26,-30,-32); g.fill(); });
+  for(const d of ds) arm(d,22,"#52555A");
+  for(const d of ds) if(toHw[d]) faceUp(g,px,py,d,()=>{ g.fillStyle="#4C4F54"; g.beginPath(); g.moveTo(-26,-32); g.lineTo(26,-32); g.quadraticCurveTo(11,-26,11,-10); g.lineTo(-11,-10); g.quadraticCurveTo(-11,-26,-26,-32); g.fill();
+    g.strokeStyle="rgba(240,240,235,0.85)"; g.lineWidth=1.3; for(const s of [-1,1]){ g.beginPath(); g.moveTo(s*9,-8); g.quadraticCurveTo(s*9,-25,s*22,-31); g.stroke(); }
+    g.fillStyle="#F2F2EE"; g.beginPath(); g.moveTo(5,-22); g.lineTo(8.5,-16); g.lineTo(6,-16); g.lineTo(6,-11); g.lineTo(4,-11); g.lineTo(4,-16); g.lineTo(1.5,-16); g.fill(); });
+  for(const d of ds) if(!toHw[d]) faceUp(g,px,py,d,()=>{ g.fillStyle="#E6C766"; g.fillRect(-1,-28,2,8); g.fillRect(-1,-12,2,8); });
+  // green highway sign on a free corner
+  const cx=on[1]&&!on[3]?px+10:px+54, cy=on[0]&&!on[2]?py+54:py+10;
+  g.fillStyle="#2E7A48"; g.fillRect(cx-7,cy-5,14,10); g.strokeStyle="#F4F4F0"; g.lineWidth=1.2; g.strokeRect(cx-6,cy-4,12,8); g.fillStyle="#F4F4F0"; g.fillRect(cx-3.5,cy-1,7,2);
+}
 function drawHighwayTile(g,c,x,y,px,py){
   const i=idx(x,y), on=DIRS.map(([a,b])=>inBounds(x+a,y+b)&&linked(i,idx(x+a,y+b)));
   g.drawImage(IMG.grass,px,py,TS,TS);
-  if(c.ramp){ g.fillStyle="#CFC7B6"; g.fillRect(px+12,py+12,40,40);
-    const arm=(w,col)=>{ g.fillStyle=col; const o=(TS-w)/2; g.fillRect(px+o,py+o,w,w); if(on[0]) g.fillRect(px+o,py,w,o); if(on[2]) g.fillRect(px+o,py+o+w,w,o); if(on[3]) g.fillRect(px,py+o,o,w); if(on[1]) g.fillRect(px+o+w,py+o,o,w); };
-    arm(30,"#CFC7B6"); arm(22,"#5A5D62"); g.fillStyle="#3E8A4C"; g.fillRect(px+25,py+25,14,14); g.fillStyle="#fff"; g.fillRect(px+28,py+31,8,2); g.fillRect(px+31,py+28,2,8); return; }
-  const hw=on.map((v,k)=>v&&!!S.tiles[idx(x+DIRS[k][0],y+DIRS[k][1])].hw), H=hw[1]||hw[3], V=hw[0]||hw[2];
-  if(c.br) g.drawImage(IMG.water,px,py,TS,TS);
-  g.fillStyle="#5A5D62"; if(on[0]&&!hw[0]) g.fillRect(px+21,py,22,8); if(on[2]&&!hw[2]) g.fillRect(px+21,py+56,22,8); if(on[3]&&!hw[3]) g.fillRect(px,py+21,8,22); if(on[1]&&!hw[1]) g.fillRect(px+56,py+21,8,22);
+  const hw=on.map((v,k)=>v&&!!S.tiles[idx(x+DIRS[k][0],y+DIRS[k][1])].hw);
+  if(c.ramp){ paintRamp(g,px,py,on,hw); return; }
+  const H=hw[1]||hw[3]||c.ov===2, V=hw[0]||hw[2]||c.ov===1;
+  const ramps=[0,1,2,3].filter(k=>on[k]&&!hw[k]&&!c.ov);
+  // A ramp meeting the end of a highway joins it head on.
+  const ends=ramps.filter(k=>(H&&!V&&(k&1))||(V&&!H&&!(k&1)));
   g.fillStyle="#BDB6A8"; if(H||!V) g.fillRect(px,py+4,TS,56); if(V) g.fillRect(px+4,py,56,TS);
+  for(const k of ramps) faceUp(g,px,py,k,()=>{ g.fillStyle="#CFC7B6"; g.fillRect(-30,-32,60,10); });
   g.fillStyle="#45484D"; if(H||!V) g.fillRect(px,py+7,TS,50); if(V) g.fillRect(px+7,py,50,TS);
+  for(const k of ramps) faceUp(g,px,py,k,()=>{ g.fillStyle="#4C4F54"; g.fillRect(-32,-26,64,8); g.fillRect(-26,-32,52,8); });
   if(H&&V) return;
   g.save(); g.translate(px+32,py+32); if(V) g.rotate(Math.PI/2);
   g.fillStyle="#8FA070"; g.fillRect(-32,-2,64,4);
   g.fillStyle="rgba(240,240,235,0.8)"; for(const o of [-13,12]) for(let k=-28;k<32;k+=16) g.fillRect(k,o,9,1.6);
   g.restore();
+  // merge lane: short dashes along the edge where the ramp joins
+  for(const k of ramps) if(!ends.includes(k)) faceUp(g,px,py,k,()=>{ g.fillStyle="#F2F2EE"; for(let q=-30;q<32;q+=8) g.fillRect(q,-21,4,1.6); g.fillRect(-32,-26,6,1.4); g.fillRect(26,-26,6,1.4); });
 }
 function drawParcelLabels(){
   for(let p=0;p<PN*PN;p++){ if(S.land.owned.includes(p)) continue;
@@ -4094,9 +4231,14 @@ function drawParcelLabels(){
     ctx.font="600 14px 'Source Sans 3',sans-serif"; ctx.fillStyle="#E3C98A"; ctx.fillText(parcelOpen(p)?"Tap to buy: "+fmtMoney(parcelPrice()):"Not for sale yet",0,16); ctx.restore(); }
 }
 let dragMode=false, dragLine=null;
-function drawDragLine(){ if(!dragLine) return; const L=tool==="track"?railDragTiles(dragLine.a,dragLine.b):lineTiles(dragLine.a,dragLine.b);
+function drawDragLine(){ if(!dragLine) return;
+  if(tool!=="track"){ const P=planLine(tool,dragLine.a,dragLine.b).L; if(!P.length) return; let cost=0,nb=0,no=0;
+    for(const q of P){ const c=S.tiles[q.i], wet=q.act==="build"&&(c.k===K.WATER||c.br); cost+=q.cost; if(wet) nb++; if(q.act==="over") no++;
+      ctx.fillStyle=q.act==="over"?"rgba(240,170,40,0.8)":wet?"rgba(70,170,230,0.7)":q.act==="no"?"rgba(163,59,50,0.5)":q.act==="build"?"rgba(62,160,80,0.55)":"rgba(240,240,240,0.3)"; ctx.fillRect(q.x*TS,q.y*TS,TS,TS); }
+    const e=P[P.length-1]; mapLabel(P.length+" tiles"+(nb?" ("+nb+" bridge)":"")+(no?" ("+no+" overpass)":"")+", "+fmtMoney(cost),e.x*TS,e.y*TS); return; }
+  const L=railDragTiles(dragLine.a,dragLine.b);
   if(!L.length) return;
-  let cost=0,nb=0; for(const [x,y] of L){ const c=S.tiles[idx(x,y)], ok=canPlace(tool,x,y), wet=ok&&(c.k===K.WATER||c.br); if(ok) cost+=tool==="track"?railCost(c):roadCost(tool,c); if(wet) nb++; ctx.fillStyle=wet?"rgba(70,170,230,0.7)":ok?"rgba(62,160,80,0.55)":"rgba(163,59,50,0.5)"; ctx.fillRect(x*TS,y*TS,TS,TS); }
+  let cost=0,nb=0; for(const [x,y] of L){ const c=S.tiles[idx(x,y)], ok=canPlace(tool,x,y), wet=ok&&c.k===K.WATER; if(ok) cost+=railCost(c); if(wet) nb++; ctx.fillStyle=wet?"rgba(70,170,230,0.7)":ok?"rgba(62,160,80,0.55)":"rgba(163,59,50,0.5)"; ctx.fillRect(x*TS,y*TS,TS,TS); }
   const [x,y]=L[L.length-1]; mapLabel(L.length+" tiles"+(nb?" ("+nb+" bridge)":"")+", "+fmtMoney(cost),x*TS,y*TS); }
 // Brief sparkle when a lot is upgraded to a tower.
 const sparkles=[];
@@ -4615,7 +4757,8 @@ function thumbFor(c,i){
   if(!s && c.k===K.COM) s=sprite("shop","@shop");
   if(!s && c.k===K.IND) s=sprite("factory","@factory");
   if(c.rl) return railImg(c.k===K.ROAD?"cross":c.sig?"signal":"track");
-  if(c.hw||c.ramp) return hwImg(c.hw?"hw":"ramp");
+  if(c.ov) return overImg();
+  if(c.ov) return overImg(); if(c.hw||c.ramp) return hwImg(c.hw?"hw":"ramp");
   if(!s) return c.k===K.ROAD?ASSETS.road_straight:c.k===K.WATER?ASSETS.water:ASSETS.grass;
   const raw=s.raw||s, key=Object.keys(SPRITES).find(k=>SPRITES[k]===raw); return thumb(s,key); }
 const row=(a,b,cls)=>"<tr><td>"+a+"</td><td class='n "+(cls||"")+"'>"+b+"</td></tr>";
@@ -4702,7 +4845,7 @@ function setCat(id){
 function toolbarDirty(){ if($("#cats").children.length) setCat(buildCat); }
 function setTool(id){
   if (id!=="inspect" && !isUnlocked(id)){ const t=toolInfo(id); toast("Not yet available", t.name+": "+unlockText(t.def)+".", "warn"); return; }
-  if(id!==tool){ dragMode=id==="highway"||id==="track"; dragLine=null; }
+  if(id!==tool){ hideGhost(); dragMode=id==="highway"||id==="track"; dragLine=null; }
   tool=id; syncDragBtn();
   const cur=BUILD_CATS.find(c=>c.id===buildCat), cat=(cur&&cur.items.includes(id))?cur:BUILD_CATS.find(c=>c.items.includes(id)); if(cat&&cat.id!==buildCat) setCat(cat.id);
   $$("#toolbar .tool").forEach(b=>b.classList.toggle("on", b.dataset.tool===tool));
@@ -4722,7 +4865,7 @@ function townHint(id){ const d=CIVIC[id]; const wh=worldHint(id); if(wh) return 
   if(AUTO_SHOPS[id]) return " | Serves cars within "+AUTO_SHOPS[id].radius+" tiles";
   return ""; }
 function townRows(c,a){ return railRows(c,a)+worldRows(c,a)+townRows0(c,a); }
-function townNote(c,a){ return railNote(c,a)+staffNote(c,a)+worldNote(c,a)+townNote0(c,a); }
+function townNote(c,a){ return linkNote(c,a)+railNote(c,a)+staffNote(c,a)+worldNote(c,a)+townNote0(c,a); }
 function townRows0(c,a){
   const tr=S.stats.traffic;
   if(c.stop){ const rs=TOWN.routes.filter(r=>r.stops.includes(a)); return row("Routes",rs.length?rs.map(r=>r.n).join(", "):"None yet")+row("Walking reach",STOP_REACH+" tiles")+row("Upkeep",fmtFull(STOP_UPKEEP)+"/mo"); }
@@ -4851,7 +4994,7 @@ function checkRepairTip(){
 // ---------------------------------------------------------------- v3.2 interface
 let ferryPick=null;
 function hwImg(kind){ return keyImg("hw"+kind,g=>{ g.drawImage(IMG.grass,0,0,48,48);
-  if(kind==="ramp"){ g.fillStyle="#CFC7B6"; g.fillRect(12,0,24,48); g.fillStyle="#5A5D62"; g.fillRect(15,0,18,48); g.fillStyle="#3E8A4C"; g.fillRect(16,16,16,16); g.fillStyle="#fff"; g.beginPath(); g.moveTo(24,19); g.lineTo(30,26); g.lineTo(26,26); g.lineTo(26,30); g.lineTo(22,30); g.lineTo(22,26); g.lineTo(18,26); g.fill(); return; }
+  if(kind==="ramp"){ g.scale(0.75,0.75); paintRamp(g,0,0,[1,0,1,0],[1,0,0,0]); return; }
   g.fillStyle="#BDB6A8"; g.fillRect(3,0,42,48); g.fillStyle="#45484D"; g.fillRect(5,0,38,48); g.fillStyle="#8FA070"; g.fillRect(22.5,0,3,48);
   g.fillStyle="#EEE"; for(let y=2;y<48;y+=12){ g.fillRect(13,y,1.5,7); g.fillRect(33.5,y,1.5,7); } }); }
 const canDrag=t=>t==="road"||t==="highway"||t==="track";
@@ -4861,8 +5004,8 @@ function worldHint(id){
   if(id==="track") return " | Drag to lay track";
   if(id==="signal") return " | Tap plain track";
   if(CIVIC[id]&&CIVIC[id].rail) return " | Touch the track";
-  if(id==="highway") return " | Then add ramps";
-  if(id==="ramp") return " | Between highway and road";
+  if(id==="highway") return " | Join roads with ramps";
+  if(id==="ramp") return " | Tap beside a highway";
   if(id==="dock") return " | Touch the water";
   if(id==="marina"||id==="port") return " | Touch water and a road";
   return "";
@@ -4871,7 +5014,7 @@ function worldRows(c,a){
   const w=S.stats.world; let t="";
   if(c.br&&!c.hw) t+=row("Bridge upkeep","+"+fmtFull(BR_UPKEEP)+"/mo");
   if(c.k===K.WATER) t+=row("Bridge cost",fmtFull(roadCost("road",c)));
-  if(c.hw) t+=row("Lanes","4")+row("Upkeep",fmtFull(HW_UPKEEP+(c.br?BR_HW_UPKEEP:0))+"/mo")+row("Ramps in town",w.ramps,w.ramps?"":"neg");
+  if(c.hw) t+=row("Lanes","4")+row("Upkeep",fmtFull(HW_UPKEEP+(c.br?BR_HW_UPKEEP:0)+(c.ov?OV_UPKEEP:0))+"/mo")+row("Ramps in town",w.ramps,w.ramps?"":"neg");
   if(c.ramp) t+=row("Upkeep",fmtFull(RAMP_UPKEEP)+"/mo");
   if(c.civic==="port") t+=row("Shipments",w.ships+"/mo")+row("Industry served",w.served)+row("Port fees",fmtFull(S.stats.rev.portFee)+"/mo")+row("Jobs","80");
   if(c.civic&&CIVIC[c.civic].pier){ const f=WORLD.ferries.filter(f=>f.a===a||f.b===a); t+=row("Ferry routes",f.length?f.map(r=>r.id).join(", "):"None yet"); if(c.civic==="marina") t+=row("Happiness","+4")+row("Tourism","+5"); }
@@ -4906,7 +5049,7 @@ function landHTML(){
   h+="<div class='card'><h3>Buy land</h3><p class='muted'>Your town can grow east and south to 80 x 80 tiles. Tap a highlighted parcel.</p><div class='pmap'>";
   for(let p=0;p<PN*PN;p++){ const own=S.land.owned.includes(p), open=parcelOpen(p);
     h+="<button class='pcell"+(own?" own":open?" open":"")+"' data-parcel='"+p+"'"+(open?"":" disabled")+" style='background:"+(own?"#3E7A4C":WILD_COL[PMAP[p]])+"'><b>"+(own?"Owned":TERRAIN[PMAP[p]])+"</b><span>"+(own?"":open?fmtMoney(price):"Locked")+"</span></button>"; }
-  h+="</div></div><div class='grid2'><div class='card'><h3>Highways</h3><table>"+row("Highway tiles",w.hw)+row("Ramps",w.ramps,w.hw&&!w.ramps?"neg":"")+row("Upkeep",fmtFull(w.hwUpkeep)+"/mo")+row("Homes hearing noise",WORLD.noisy)+"</table><p class='muted'>Drag to lay a straight highway, then join it to normal roads with ramps.</p><div class='btnrow'><button class='btn' data-build='highway'>Build highway</button><button class='btn ghost' data-build='ramp'>Add ramp</button></div></div>";
+  h+="</div></div><div class='grid2'><div class='card'><h3>Highways</h3><table>"+row("Highway tiles",w.hw)+row("Ramps",w.ramps,w.hw&&!w.ramps?"neg":"")+row("Overpasses",w.overpasses||0)+row("Upkeep",fmtFull(w.hwUpkeep)+"/mo")+row("Homes hearing noise",WORLD.noisy)+"</table><p class='muted'>Drag to lay a straight highway. Build a road up to it and accept the ramp, or drag a road across it for an overpass.</p><div class='btnrow'><button class='btn' data-build='highway'>Build highway</button><button class='btn ghost' data-build='ramp'>Add ramp</button></div></div>";
   h+="<div class='card'><h3>Port and trade</h3><table>"+row("Ports",w.ports)+row("Shipments",w.ships+"/mo")+row("Industry and farms served",w.served)+row("Business income boost","+"+(w.tradeBoost*100).toFixed(1)+"%")+row("Port fees",fmtFull(st.rev.portFee)+"/mo")+row("Waterfront upkeep",fmtFull(w.waterUpkeep)+"/mo")+"</table>"+sliderRow("fee_port",d.name,S.fees.port,d.min,d.max,d.step,feeFmt("port",S.fees.port),d.desc+" Fair level up to "+feeFmt("port",d.soft)+", constitutional cap "+feeFmt("port",d.cap)+".")+"<div class='btnrow'><button class='btn' data-build='port'>Build port</button></div></div></div>";
   return h+"<div class='card'><h3>Towers and landmarks</h3><p class='muted'>Level 3 homes and shops grow to levels 4 and 5 when demand, land value, and road access are strong. Developers also build landmarks on open zoned lots. You can place any of them from the Towers menu.</p></div>";
 }
@@ -4924,7 +5067,7 @@ function bindWorld(name,range){
 }
 function worldKey(it,veh){
   const bt=(t,z)=>keyImg("boat"+t,g=>{ g.fillStyle="#5E8FA8"; g.fillRect(0,0,48,48); paintBoat(g,24,28,t,1,z); });
-  return "<h3>Highways and water</h3><div class='kgrid'>"+it(hwImg("hw"),"Highway","Four fast lanes. Enter only by ramp.")+it(hwImg("ramp"),"Highway ramp","Joins a highway to a normal road.")+it(bridgeImg(),"Bridge","Roads over water become bridges. Boats pass underneath.")+it(veh("truck","#A8452F"),"Freight truck","Runs between industry, the port, and the map edge.")+it(bt("sail",1.6),"Pleasure boat","Sails the river, lakes, and coast.")+it(bt("ferry",1.1),"Ferry","Carries riders between docks.")+it(bt("cargo",0.65),"Cargo ship","Trades goods through the port.")+"</div>";
+  return "<h3>Highways and water</h3><div class='kgrid'>"+it(hwImg("hw"),"Highway","Four fast lanes. Enter only by ramp.")+it(hwImg("ramp"),"Highway ramp","Joins a highway to a normal road. Offered when a road meets a highway.")+it(overImg(),"Overpass","Carries a road over a highway. Drag a road across to build one.")+it(bridgeImg(),"Bridge","Roads over water become bridges. Boats pass underneath.")+it(veh("truck","#A8452F"),"Freight truck","Runs between industry, the port, and the map edge.")+it(bt("sail",1.6),"Pleasure boat","Sails the river, lakes, and coast.")+it(bt("ferry",1.1),"Ferry","Carries riders between docks.")+it(bt("cargo",0.65),"Cargo ship","Trades goods through the port.")+"</div>"+linkHelp();
 }
 
 
@@ -5603,6 +5746,57 @@ function railHelp(){ const C=[["Laying track","Open the Rail build tab and drag 
 FIXES.push(["Trains are not running","rail","Check that the line is not paused, has track between its stops, and has a Train Operator for each train."]);
 
 
+// ---------------------------------------------------------------- v3.4.1 interchange drawing and controls
+let OVERS=[], ovWorld=null;
+function syncOvers(){ if(ovWorld===WORLD) return; ovWorld=WORLD; OVERS=[]; if(!WORLD.ov) return;
+  for(const i of PLACES.roads){ const c=S.tiles[i]; if(!c.ov) continue; const ax=ovAxis(c), m=ax?10:5; let land=0;
+    for(const d of [ax,ax+2]){ const n=tileAt(i,d); if(n>=0&&!S.tiles[n].ov) land|=1<<d; }
+    OVERS.push({i,x:i%GRID,y:(i/GRID)|0,ax,s:brSprites("road",m,land)}); } }
+// Is this agent travelling along the deck of overpass o?
+function agentOnDeck(w,o){ if(w.spr) return false; let d;
+  if(w.type) d=w.dir; else { const n=w.path[w.pi]; if(n===undefined) return true; d=Math.abs(n-w.t)===1?1:0; }
+  return (d&1)===o.ax; }
+function nearDeck(w,o){ return Math.abs(w.x-(o.x*TS+32))<52&&Math.abs(w.y-(o.y*TS+32))<52; }
+function drawOvers(ag,ai,y,x0,x1){
+  for(const o of OVERS){ if(o.y!==y||o.x<x0-1||o.x>x1+1) continue;
+    // Agents beneath go first, then the deck, then agents on top.
+    for(let q=0;q<ag.length;q++){ const w=ag[q]; if(q>=ai&&nearDeck(w,o)&&!agentOnDeck(w,o)){ drawAgent(w,y); w._under=true; } }
+    brBlit(o,"under"); brBlit(o,"deck");
+    for(let q=0;q<ai;q++){ const w=ag[q]; if(nearDeck(w,o)&&agentOnDeck(w,o)) drawAgent(w,y); } }
+}
+function drawOverFront(y,x0,x1){ for(const o of OVERS) if(o.y===y&&o.x>=x0-1&&o.x<=x1+1) brBlit(o,"front"); }
+let ghostSpr={};
+function drawGhost(){
+  if(ghost<0) return; const x=ghost%GRID, y=(ghost/GRID)|0;
+  if(!rampOK(x,y)){ hideGhost(); return; }
+  // Keep the offer bar on the side of the map away from the ghost ramp.
+  const bar=$("#rampOffer"), top=(y*TS+32)*cam.z+cam.y>viewH*0.5; if(bar.classList.contains("top")!==top) bar.classList.toggle("top",top);
+  const toHw=[0,1,2,3].map(d=>rampable(ghost,d)), on=[0,1,2,3].map(d=>toHw[d]||stAt(ghost,d)), k=on.join()+toHw.join();
+  if(!ghostSpr[k]){ const c=mkCanvas(128,128), g=c.getContext("2d"); g.scale(2,2); paintRamp(g,0,0,on,toHw); ghostSpr[k]=c; }
+  const a=0.55+0.2*Math.sin(performance.now()/250);
+  ctx.save(); ctx.globalAlpha=a; ctx.drawImage(ghostSpr[k],x*TS,y*TS,TS,TS); ctx.globalAlpha=1;
+  ctx.fillStyle="rgba(80,200,110,0.25)"; ctx.fillRect(x*TS,y*TS,TS,TS);
+  ctx.strokeStyle="#7CF0A0"; ctx.lineWidth=3/cam.z; ctx.setLineDash([8/cam.z,5/cam.z]); ctx.strokeRect(x*TS,y*TS,TS,TS); ctx.restore();
+  mapLabel("Ramp "+fmtMoney(RAMP_COST)+": tap to build",x*TS-20/cam.z,y*TS);
+}
+$("#rampYes").onclick=()=>{ if(ghost>=0) buildRamp(ghost); };
+$("#rampNo").onclick=()=>hideGhost();
+document.addEventListener("click",e=>{ const b=e.target.closest("[data-ramp]"); if(b){ const i=+b.dataset.ramp; if(buildRamp(i).ok){ selected={x:i%GRID,y:(i/GRID)|0}; refreshInfo(false);} }
+  const o=e.target.closest("[data-over]"); if(o) buildOverpass(+o.dataset.over,+o.dataset.ax); });
+function linkNote(c,a){
+  if(c.k!==K.ROAD||!WORLD.hw) return "";
+  const btn=(i,l)=>"<button class='btn' data-ramp='"+i+"'>"+l+" "+fmtMoney(RAMP_COST)+"</button>";
+  if(c.ov) return "<p class='muted'>The road passes over the highway here. Traffic cannot switch between them at an overpass.</p>";
+  if(c.ramp) return [0,1,2,3].some(d=>stAt(a,d))?"":"<p class='neg'>This ramp does not touch a road yet. Build a road up to it.</p>";
+  if(c.hw){ let h=""; for(const ax of [0,1]) if(stAt(a,ax)&&stAt(a,ax+2)&&!ovWhy(a,ax)) h+="<button class='btn' data-over='"+a+"' data-ax='"+ax+"'>Build overpass "+fmtMoney(OV_COST)+"</button>";
+    const r=rampBeside(a); if(r>=0) h+=btn(r,"Add ramp"); return h?"<div class='btnrow'>"+h+"</div>":""; }
+  for(let d=0;d<4;d++) if(hwAt(a,d)&&!S.tiles[tileAt(a,d)].ov){ const w=rampWhy(a); return w?"<p class='muted'>Not connected to the highway. "+w+"</p>":"<p class='muted'>This road is not connected to the highway.</p><div class='btnrow'>"+btn(a,"Build ramp")+"</div>"; }
+  return "";
+}
+function overImg(){ return keyImg("overpass",g=>{ g.scale(0.75,0.75); g.fillStyle="#7E9A55"; g.fillRect(0,0,64,64); g.fillStyle="#45484D"; g.fillRect(0,7,64,50); g.fillStyle="#8FA070"; g.fillRect(0,30,64,4); const s=brSprites("road",5,0); g.drawImage(s.under,-BR_PAD,-BR_PAD,BR_SZ,BR_SZ); g.drawImage(s.deck,-BR_PAD,-BR_PAD,BR_SZ,BR_SZ); }); }
+function linkHelp(){ return "<div class='card' id='hwHelp'><h3>Connecting roads to highways</h3><ul class='klist'><li><b>Ramps:</b> Build a road up to a highway and a green ghost ramp appears. Tap it, or tap Build ramp, to connect for "+fmtMoney(RAMP_COST)+". You can also use the Highway Ramp tool on or beside the highway.</li><li><b>Overpasses:</b> Turn on Drag: Build and drag a road straight across a highway. An overpass is added for "+fmtMoney(OV_COST)+". A highway dragged across a road does the same.</li><li>Traffic enters and leaves a highway only at ramps. Buildings need a normal road.</li></ul></div>"; }
+
+
 // ---------------------------------------------------------------- toasts
 let alertTimer = null;
 function toast(title, text, kind, isBlocked){
@@ -5680,6 +5874,7 @@ function endPointer(e){
   if (gesture && gesture.line && gesture.moved && pointers.size===0){ const L=dragLine; dragLine=null; if(L&&e.type==="pointerup"&&canDrag(tool)) placeLine(tool,L.a,L.b); }
   if (gesture && !gesture.moved && !gesture.pinch && pointers.size === 0 && e.type === "pointerup"){
     const tt = screenToTile(p.x, p.y), tc = inBounds(tt.x,tt.y) ? S.tiles[anchorOf(idx(tt.x,tt.y))] : null;
+    if (ghost>=0 && tc && idx(tt.x,tt.y)===ghost){ buildRamp(ghost); gesture=null; return; }
     const w = tool==="inspect" && !(tc && isBuilding(tc) && (tc.dmg||0)>REPAIR_AT) ? walkerAt(p.x,p.y) : null;
     if (w) selectWalker(w); else if (tool==="inspect" && tc && tc.k===K.WILD) askParcel(parcelOf(idx(tt.x,tt.y)));
     else { const t = screenToTile(p.x, p.y); if (inBounds(t.x, t.y)) applyTool(t.x, t.y); }
@@ -5772,7 +5967,7 @@ function applyLoaded(obj){
   $("#endmodal").classList.remove("open"); $("#picker").classList.remove("open");
   return true;
 }
-function afterLoad(){ railPick=null; showRail=false; deptTab="all"; ferryPick=null; dragLine=null; selected=null; clearNotes(); helpTab="map"; lastCtl=null; routePick=null; showRoutes=false; $("#firstTip").classList.remove("show"); groundDirty=true; $$(".meter").forEach(m=>m._base=undefined); resetWalkers(); updateTicker(); toolbarDirty(); setTool("inspect"); renderTop(); refreshInfo(false); checkRepairTip(); }
+function afterLoad(){ hideGhost(); railPick=null; showRail=false; deptTab="all"; ferryPick=null; dragLine=null; selected=null; clearNotes(); helpTab="map"; lastCtl=null; routePick=null; showRoutes=false; $("#firstTip").classList.remove("show"); groundDirty=true; $$(".meter").forEach(m=>m._base=undefined); resetWalkers(); updateTicker(); toolbarDirty(); setTool("inspect"); renderTop(); refreshInfo(false); checkRepairTip(); }
 function loadFrom(key){ try { const raw = localStorage.getItem(key); if (!raw) return false; return applyLoaded(JSON.parse(raw)); } catch(e){ return false; } }
 function exportSave(){
   const text = serialize();
@@ -5887,7 +6082,7 @@ window.GT = {
   startFire:(x,y)=>{const f=startFire(x===undefined?undefined:idx(x,y)); return f?f.id:null;}, fires:()=>svc().fires.map(f=>Object.assign({},f)),
   medCall:(x,y)=>{const m=medCall(x===undefined?undefined:idx(x,y)); return m?m.id:null;}, medAnswered:()=>medAnswered,
   startSnow, startOutage, plowed:()=>plowed.size,
-  version: SAVE_VERSION, release:"3.4",
+  version: SAVE_VERSION, release:"3.4.1", rampOffer:()=>ghost, buildRamp:i=>buildRamp(i,{silent:true}),
   addLine, setLine, removeLine, autoLines, setSwitch, autoSwitches, railOverlay:on=>{showRail=!!on;},
   rail:()=>({tiles:RAIL.tiles.length,signals:RAIL.signals.slice(),junctions:RAIL.junctions.slice(),crossings:RAIL.crossings.slice(),stops:RAIL.stops.slice(),lines:RAIL.lines.map(l=>({id:l.id,kind:l.kind,run:l.run,col:l.col,ok:!!l.legs,riders:l.riders,loads:l.loads}))}),
   trains:()=>trains.map(t=>({id:t.id,line:t.line,state:t.state,s:t.s,trips:t.trips,tiles:t.state==="run"?t.p.slice(tailOf(t),headOf(t)+1):[]})),
