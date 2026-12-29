@@ -1136,7 +1136,7 @@ function computeBudget(){
   const exp = {
     police: cc.police*CIVIC.police.upkeep*f.police + pop*3*f.police,
     courts: cc.court*CIVIC.court.upkeep*f.courts + pop*0.4*f.courts,
-    roads: st.roads*100*f.roads + pop*0.4,
+    roads: (st.roads*100+(st.world.brUpkeep||0))*f.roads + pop*0.4,
     fire: cc.fire*CIVIC.fire.upkeep*f.fire + pop*2.5*f.fire,
     schools: SCHOOL_IDS.reduce((a,k)=>a+cc[k]*CIVIC[k].upkeep,0)*f.schools + pop*6*f.schools,
     transit: st.traffic.upkeep, highways: st.world.hwUpkeep, waterfront: st.world.waterUpkeep,
@@ -1828,6 +1828,7 @@ function drawTending(w){
 
 // ---------------------------------------------------------------- v3.2: land, highways, waterfront, towers
 const HW_COST=15000, HW_UPKEEP=300, RAMP_COST=25000, RAMP_UPKEEP=400, FERRY_UPKEEP=600, FERRY_CAP=300, PORT_REACH=30;
+const BR_COST=30000, BR_HW_COST=40000, BR_UPKEEP=50, BR_HW_UPKEEP=100;
 const PN=GRID/PARCEL;
 const TERRAIN={meadow:"Meadow",forest:"Forest",hills:"Hills",lake:"Lake",coast:"Coastline"};
 // Layout of the 4 x 4 parcels. The core town fills the top-left 2 x 2.
@@ -1876,20 +1877,22 @@ function lineTiles(a,b){
   const out=[], dx=b.x-a.x, dy=b.y-a.y, h=Math.abs(dx)>=Math.abs(dy), n=Math.min(GRID,Math.abs(h?dx:dy)), s=(h?dx:dy)<0?-1:1;
   for(let k=0;k<=n;k++){ const x=h?a.x+k*s:a.x, y=h?a.y:a.y+k*s; if(inBounds(x,y)) out.push([x,y]); } return out;
 }
+function roadCost(t,c){ const wet=c.k===K.WATER||!!c.br; return t==="highway"?HW_COST+(wet?BR_HW_COST:0):COST.road+(wet?BR_COST:0); }
 function placeLine(t,a,b,opts){
-  opts=opts||{}; if(S.over) return {ok:false,reason:"over"}; const L=lineTiles(a,b); let n=0, spent=0, why="";
+  opts=opts||{}; if(S.over) return {ok:false,reason:"over"}; const L=lineTiles(a,b); let n=0, spent=0, why="", nb=0;
   for(const [x,y] of L){ const c=S.tiles[idx(x,y)];
     if(t==="highway"){ if(c.hw) continue; if(!hwTileOK(c)){ why="Something is in the way."; continue; }
-      const cost=HW_COST+(c.k===K.WATER?40000:0); if(S.treasury<cost){ why="The treasury is too low."; break; }
-      spend(cost); spent+=cost; S.tiles[idx(x,y)]={k:K.ROAD,lvl:0,dmg:0,hw:1}; if(c.k===K.WATER||c.br) S.tiles[idx(x,y)].br=1; n++; }
-    else { if(!canPlace("road",x,y)) continue; const cost=COST.road+(c.k===K.WATER?30000:0); if(S.treasury<cost){ why="The treasury is too low."; break; }
-      spend(cost); spent+=cost; S.tiles[idx(x,y)]={k:K.ROAD,lvl:0,dmg:0}; if(c.k===K.WATER) S.tiles[idx(x,y)].br=1; n++; } }
+      const cost=roadCost(t,c); if(S.treasury<cost){ why="The treasury is too low."; break; }
+      spend(cost); spent+=cost; S.tiles[idx(x,y)]={k:K.ROAD,lvl:0,dmg:0,hw:1}; if(c.k===K.WATER||c.br){ S.tiles[idx(x,y)].br=1; nb++; } n++; }
+    else { if(!canPlace("road",x,y)) continue; const cost=roadCost(t,c); if(S.treasury<cost){ why="The treasury is too low."; break; }
+      spend(cost); spent+=cost; S.tiles[idx(x,y)]={k:K.ROAD,lvl:0,dmg:0}; if(c.k===K.WATER){ S.tiles[idx(x,y)].br=1; nb++; } n++; } }
   if(!n){ if(!opts.silent&&why) blocked("Cannot build here",why); return {ok:false,reason:why}; }
   afterBuild();
+  if(nb&&!opts.silent) toast("Bridge built",nb+(nb>1?" bridge tiles":" bridge tile")+" at "+fmtMoney(roadCost(t,{k:K.WATER}))+" each, with "+fmtFull(t==="highway"?BR_HW_UPKEEP:BR_UPKEEP)+"/mo extra upkeep per tile.","info");
   if(t==="highway"&&!opts.silent&&!WORLD.ramps) toast("Tip: add ramps","Place a Highway Ramp between the highway and a normal road so traffic can use it.","info");
   return {ok:true,count:n,cost:spent};
 }
-function rampOK(x,y){ const c=S.tiles[idx(x,y)]; if(!(c.k===K.GRASS||c.k===K.TREE||(c.k>=4&&c.k<=6&&!c.lvl)||(c.k===K.ROAD&&!c.hw&&!c.ramp&&!c.stop))) return false; return DIRS.some(([dx,dy])=>isRoad(x+dx,y+dy)&&S.tiles[idx(x+dx,y+dy)].hw); }
+function rampOK(x,y){ const c=S.tiles[idx(x,y)]; if(!(c.k===K.GRASS||c.k===K.TREE||(c.k>=4&&c.k<=6&&!c.lvl)||(c.k===K.ROAD&&!c.hw&&!c.ramp&&!c.stop&&!c.br))) return false; return DIRS.some(([dx,dy])=>isRoad(x+dx,y+dy)&&S.tiles[idx(x+dx,y+dy)].hw); }
 // Cheapest path for vehicles: highways cost less, so drivers prefer them.
 const vDist=new Float32Array(GRID*GRID), vPrev=new Int32Array(GRID*GRID);
 function drivePath(a,b,out){
@@ -1941,9 +1944,9 @@ let WORLD={hw:0,ramps:0,piers:[],ports:[],ferries:[],water:[],freight:[],edges:[
 function isFreight(c){ return c.k===K.IND||(c.k===K.BIZ&&(BIZ[c.b].cat==="ind"||BIZ[c.b].cat==="ag")&&!BIZ[c.b].fx.o); }
 function computeWorld(P,households){
   if(!S.land) S.land=blankLand(); if(!S.ferry) S.ferry=blankFerry();
-  const W={hw:0,ramps:0,piers:[],ports:[],ferries:[],water:[],freight:[],edges:[],trade:{},noisy:0,towers:0,uni:0};
+  const W={hw:0,ramps:0,piers:[],ports:[],ferries:[],water:[],freight:[],edges:[],trade:{},noisy:0,towers:0,uni:0,br:0,brHw:0};
   const [bx,by]=landBounds();
-  for(const i of P.roads){ const c=S.tiles[i],x=i%GRID,y=(i/GRID)|0; if(c.hw) W.hw++; if(c.ramp) W.ramps++;
+  for(const i of P.roads){ const c=S.tiles[i],x=i%GRID,y=(i/GRID)|0; if(c.hw) W.hw++; if(c.br){ if(c.hw) W.brHw++; else W.br++; } if(c.ramp) W.ramps++;
     if(x<=4||y<=4||x>=bx-5||y>=by-5) W.edges.push(i); }
   P.streets=P.roads.filter(i=>!S.tiles[i].hw);
   if(!W.edges.length&&P.roads.length) W.edges.push(P.roads[0],P.roads[P.roads.length-1]);
@@ -1986,7 +1989,7 @@ function computeWorld(P,households){
   tr.commuteMin=Math.max(6,Math.round(12+18*tr.congestion+10*(P.farShare||0)*(1-tr.share)-6*tr.share-(W.ramps?Math.min(4,W.hw/8):0)));
   tr.upkeep+=W.ferries.length*FERRY_UPKEEP;
   if(W.uni) tr.eduTarget=clamp(tr.eduTarget+15,0,100);
-  S.stats.world={hw:W.hw,ramps:W.ramps,hwUpkeep:W.hw*HW_UPKEEP+W.ramps*RAMP_UPKEEP,piers:W.piers.length,ports:W.ports.length,ferries:W.ferries.length,served,ships,
+  S.stats.world={hw:W.hw,ramps:W.ramps,hwUpkeep:W.hw*HW_UPKEEP+W.ramps*RAMP_UPKEEP+W.brHw*BR_HW_UPKEEP,bridges:W.br+W.brHw,brUpkeep:W.br*BR_UPKEEP,piers:W.piers.length,ports:W.ports.length,ferries:W.ferries.length,served,ships,
     waterUpkeep:cc("dock")*CIVIC.dock.upkeep+cc("marina")*CIVIC.marina.upkeep+cc("port")*CIVIC.port.upkeep,
     tradeBoost:Math.min(0.08,served*0.012)+(W.ramps?Math.min(0.03,W.hw/1000):0),
     noise:P.homes.length?W.noisy/P.homes.length:0,towers:W.towers,marinas:cc("marina"),docks:cc("dock")};
@@ -2404,6 +2407,7 @@ function tileName(c){
   if (c.k===K.WATER) return c.sea?"Coast":c.lake?"Lake":"River";
   if (c.k===K.WILD) return "Unclaimed land";
   if (c.k===K.TREE) return c.hill?"Hills":"Woods";
+  if (c.k===K.ROAD && c.br && !c.stop) return c.hw?"Highway Bridge":"Bridge";
   if (c.k===K.ROAD) return c.hw?"Highway":c.ramp?"Highway Ramp":c.stop?"Bus Stop":"Road";
   if (c.lvl>=4 && c.k===K.COM) return (c.lvl===4?"High-Rise Office":"Skyscraper")+", level "+c.lvl;
   if (c.lvl>=4 && c.k===K.RES) return "Residential High-Rise, level "+c.lvl;
@@ -2500,9 +2504,9 @@ function applyTool(x, y, opts){
       addNews("Acquired an occupied lot for a road with just compensation of "+fmtMoney(mv)+".");
       return done({ ok:true, bought:mv });
     }
-    const cost = COST.road + (c.k===K.WATER ? 30000 : 0);
-    if (S.treasury < cost) return no("Not enough funds", "A road costs "+fmtMoney(cost)+".");
-    spend(cost); S.tiles[i]={k:K.ROAD,lvl:0,dmg:0}; if(c.k===K.WATER) S.tiles[i].br=1;
+    const cost = roadCost("road",c);
+    if (S.treasury < cost) return no("Not enough funds", (c.k===K.WATER?"A bridge tile costs ":"A road costs ")+fmtMoney(cost)+".");
+    spend(cost); S.tiles[i]={k:K.ROAD,lvl:0,dmg:0}; if(c.k===K.WATER){ S.tiles[i].br=1; if(!opts.silent&&!DIRS.some(([a,b])=>isRoad(x+a,y+b)&&S.tiles[idx(x+a,y+b)].br)) toast("Bridge","Each bridge tile costs "+fmtMoney(cost)+" plus "+fmtFull(BR_UPKEEP)+"/mo extra upkeep.","info"); }
     return done();
   }
   const b=BIZ[tool];
@@ -2576,6 +2580,7 @@ function applyTool(x, y, opts){
       spend(COST.bulldoze);
     }
     clearTile(i);
+    if(c.br){ const t=[]; fillParcel(t,parcelOf(i)); S.tiles[i]=t[i]&&t[i].k===K.WATER?t[i]:{k:K.WATER,lvl:0}; }
     return done();
   }
   return { ok:false };
@@ -3164,11 +3169,12 @@ function renderChunk(cx,cy){
     const x=cx*CH+i, y=cy*CH+j; if (!inBounds(x,y)) continue;
     const c=S.tiles[idx(x,y)], px=i*TS, py=j*TS;
     if (c.k===K.WILD){ drawWildTile(g,x,y,px,py); continue; }
+    if (c.br){ g.drawImage(IMG.water,px,py,TS,TS); continue; }
     if (c.hw||c.ramp){ drawHighwayTile(g,c,x,y,px,py); continue; }
     if (c.k===K.WATER){
       g.drawImage(IMG.water,px,py,TS,TS);
       g.fillStyle="#A9CBD6";
-      const land=(a,b)=>inBounds(a,b)&&S.tiles[idx(a,b)].k!==K.WATER&&S.tiles[idx(a,b)].k!==K.WILD;
+      const land=(a,b)=>inBounds(a,b)&&S.tiles[idx(a,b)].k!==K.WATER&&!S.tiles[idx(a,b)].br&&S.tiles[idx(a,b)].k!==K.WILD;
       if (land(x-1,y)) g.fillRect(px,py,2,TS); if (land(x+1,y)) g.fillRect(px+TS-2,py,2,TS);
       if (land(x,y-1)) g.fillRect(px,py,TS,2); if (land(x,y+1)) g.fillRect(px,py+TS-2,TS,2);
       continue;
@@ -3246,7 +3252,7 @@ function draw(){
     ctx.drawImage(ch.c, cx*CH*TS, cy*CH*TS, CH*TS+0.5, CH*TS+0.5);
   }
   const yEnd=Math.min(GRID-1,y1+6), xs=Math.max(0,x0-3);
-  drawSnow(x0,x1,y0,y1); drawBoats();
+  drawSnow(x0,x1,y0,y1); drawBridges("under",x0,x1,y0,y1); drawBoats(); drawBridges("deck",x0,x1,y0,y1); drawSnow(x0,x1,y0,y1,true);
   badgeQ.length=0; drawRoutes(); bucketVehicles(x0,x1,y0,yEnd);
   const selA=selected&&!selWalker?anchorOf(idx(selected.x,selected.y)):-1, hovA=hover&&inBounds(hover.x,hover.y)?anchorOf(idx(hover.x,hover.y)):-1;
   for (let y=y0;y<=yEnd;y++){ if(!rowBuckets[y]) rowBuckets[y]=[]; rowBuckets[y].length=0; }
@@ -3276,6 +3282,7 @@ function draw(){
       if ((c.dmg||0)>55 && z>=0.6){ const bx=ax*TS+50, by=y*TS+14; ctx.fillStyle="#D08A2A"; ctx.beginPath(); ctx.arc(bx,by,6,0,7); ctx.fill(); ctx.fillStyle="#fff"; ctx.fillRect(bx-1,by-4,2,5); ctx.fillRect(bx-1,by+2,2,2); }
     }
     while (ai<ag.length) drawAgent(ag[ai++],y);
+    if (BRIDGES.length) drawBridgeFront(y,x0,x1);
   }
   for (let y=y0;y<=yEnd;y++) for (const w of rowBuckets[y]) if (w.tend) drawTending(w);
   // overlays
@@ -3290,6 +3297,7 @@ function draw(){
   if (hover && inBounds(hover.x,hover.y) && tool!=="inspect"){
     const d=toolDef(tool), n=d?d.size||1:1, ok=canPlace(tool,hover.x,hover.y);
     ctx.fillStyle=ok?"rgba(62,160,80,0.4)":"rgba(163,59,50,0.45)"; ctx.fillRect(hover.x*TS,hover.y*TS,n*TS,n*TS);
+    if (ok && canDrag(tool) && !dragLine && isWater(idx(hover.x,hover.y))) mapLabel("Bridge "+fmtMoney(roadCost(tool,{k:K.WATER})),hover.x*TS,hover.y*TS);
     if (d){ ctx.globalAlpha=0.6; drawSprite(fitSprite(BIZ[tool]?bizSprite(d,idx(hover.x,hover.y)):sprite("c_"+tool,d.style,n),n),hover.x,hover.y+n-1); ctx.globalAlpha=1; }
   }
 }
@@ -3863,13 +3871,7 @@ function updateBoats(dt){
 function drawBoats(){
   if(showRoutes||tool==="dock"||tool==="marina"){ ctx.save(); ctx.strokeStyle="rgba(255,255,255,0.7)"; ctx.lineWidth=3; ctx.setLineDash([8,8]); for(const f of WORLD.ferries){ ctx.beginPath(); f.path.forEach((t,i)=>{const [x,y]=bpos(t); i?ctx.lineTo(x,y):ctx.moveTo(x,y);}); ctx.stroke(); } ctx.restore(); }
   const x0=-cam.x/cam.z-60, x1=(viewW-cam.x)/cam.z+60, y0=-cam.y/cam.z-60, y1=(viewH-cam.y)/cam.z+60;
-  for(const b of boats) if(b.x>x0&&b.x<x1&&b.y>y0&&b.y<y1){ ctx.drawImage(boatSprite(b.type,b.dir),b.x-48,b.y-48,96,96);
-    // Redraw any bridge deck over the boat.
-    const tx=(b.x/TS)|0, ty=(b.y/TS)|0;
-    for(let j=ty-1;j<=ty+1;j++) for(let i=tx-1;i<=tx+1;i++){ if(!inBounds(i,j)) continue; const c=S.tiles[idx(i,j)]; if(!c.br) continue;
-      const ch=chunks[((j/CH)|0)*100+((i/CH)|0)]; if(!ch) continue; const m=roadMask(i,j), hz=(m&10)&&!(m&5), vt=(m&5)&&!(m&10);
-      const ox=vt?6:0, oy=hz?6:0, w=vt?52:64, h=hz?52:64;
-      ctx.drawImage(ch.c,((i%CH)*TS+ox)*GS,((j%CH)*TS+oy)*GS,w*GS,h*GS,i*TS+ox,j*TS+oy,w,h); } }
+  for(const b of boats) if(b.x>x0&&b.x<x1&&b.y>y0&&b.y<y1){ ctx.drawImage(boatSprite(b.type,b.dir),b.x-48,b.y-48,96,96); }
 }
 
 // ---------------------------------------------------------------- ground for highways and wild land
@@ -3905,8 +3907,8 @@ function drawParcelLabels(){
 let dragMode=false, dragLine=null;
 function drawDragLine(){ if(!dragLine) return; const L=lineTiles(dragLine.a,dragLine.b);
   if(!L.length) return;
-  for(const [x,y] of L){ ctx.fillStyle=canPlace(tool,x,y)?"rgba(62,160,80,0.55)":"rgba(163,59,50,0.5)"; ctx.fillRect(x*TS,y*TS,TS,TS); }
-  const [x,y]=L[L.length-1], k=1/cam.z; ctx.save(); ctx.translate(x*TS,y*TS-8*k); ctx.scale(k,k); ctx.font="700 15px 'Source Sans 3',sans-serif"; ctx.fillStyle="#1B2A41"; ctx.fillRect(0,-20,120,24); ctx.fillStyle="#fff"; ctx.fillText(L.length+" tiles, "+fmtMoney(L.length*(tool==="highway"?HW_COST:COST.road)),6,-3); ctx.restore(); }
+  let cost=0,nb=0; for(const [x,y] of L){ const c=S.tiles[idx(x,y)], ok=canPlace(tool,x,y), wet=ok&&(c.k===K.WATER||c.br); if(ok) cost+=roadCost(tool,c); if(wet) nb++; ctx.fillStyle=wet?"rgba(70,170,230,0.7)":ok?"rgba(62,160,80,0.55)":"rgba(163,59,50,0.5)"; ctx.fillRect(x*TS,y*TS,TS,TS); }
+  const [x,y]=L[L.length-1]; mapLabel(L.length+" tiles"+(nb?" ("+nb+" bridge)":"")+", "+fmtMoney(cost),x*TS,y*TS); }
 // Brief sparkle when a lot is upgraded to a tower.
 const sparkles=[];
 function drawSparkles(){ const now=performance.now();
@@ -3916,6 +3918,97 @@ function drawSparkles(){ const now=performance.now();
     for(let q=0;q<9;q++){ const a=q*0.7+t*2, x=cx+Math.cos(a)*(22+t*14), y=cy-((q*17)%90)-t*40, r=4+3*Math.sin(t*12+q);
       ctx.beginPath(); ctx.moveTo(x,y-r*1.6); ctx.lineTo(x+r*0.4,y-r*0.4); ctx.lineTo(x+r*1.6,y); ctx.lineTo(x+r*0.4,y+r*0.4); ctx.lineTo(x,y+r*1.6); ctx.lineTo(x-r*0.4,y+r*0.4); ctx.lineTo(x-r*1.6,y); ctx.lineTo(x-r*0.4,y-r*0.4); ctx.closePath(); ctx.fill(); ctx.stroke(); }
     ctx.restore(); } }
+
+
+// ---------------------------------------------------------------- v3.3.1 bridges
+// Each style: half width of deck, half width of driving surface, colors.
+const BR_STYLES={
+  road:{h:20,s:11,top:"#D9D5CB",surf:"#8C9096",face:"#A8A397",dark:"#7C786E",rail:"#F4F2EC",post:"#5E6670"},
+  hw:{h:29,s:25,top:"#D3D6D8",surf:"#7F858C",face:"#6F8294",dark:"#4A5A6A",rail:"#E8EDF1",post:"#3F4E5E"},
+  rail:{h:15,s:11,top:"#B9B4AA",surf:"#8A8378",face:"#8A5A44",dark:"#5E3C2C",rail:"#E4DED2",post:"#5A3A2A"}
+};
+const BR_PAD=32, BR_SZ=128, BR_CACHE={};
+const brOn=(m,k)=>(m>>k)&1;
+// Rectangles making up the deck footprint for a half width h.
+function brRects(m,h){ const a=32-h,w=2*h,r=[[a,a,w,w]];
+  if(m&1) r.push([a,0,w,a]); if(m&2) r.push([32+h,a,a,w]); if(m&4) r.push([a,32+h,w,a]); if(m&8) r.push([0,a,a,w]); return r; }
+// Outer edges of the footprint: [x0,y0,x1,y1,side] where side is the outward direction.
+function brEdges(m,h){ const a=32-h,b=32+h,e=[];
+  const N=m&1,E=m&2,S_=m&4,W=m&8;
+  e.push([W?0:a,a,N?a:(E?64:b),a,0]); if(N&&E) e.push([b,a,64,a,0]);
+  e.push([W?0:a,b,S_?a:(E?64:b),b,2]); if(S_&&E) e.push([b,b,64,b,2]);
+  e.push([a,N?0:a,a,W?a:(S_?64:b),3]); if(W&&S_) e.push([a,b,a,64,3]);
+  e.push([b,N?0:a,b,E?a:(S_?64:b),1]); if(E&&S_) e.push([b,b,b,64,1]);
+  return e.filter(q=>q[2]>q[0]||q[3]>q[1]); }
+function brCanvas(fn){ const c=mkCanvas(BR_SZ*2,BR_SZ*2), g=c.getContext("2d"); g.scale(2,2); g.translate(BR_PAD,BR_PAD); fn(g); return c; }
+function brPier(g,x,y,len){
+  g.fillStyle="rgba(220,240,250,0.55)"; g.beginPath(); g.ellipse(x,y+len,9,3,0,0,7); g.fill();
+  g.fillStyle="#B5B0A5"; g.fillRect(x-5,y,10,len); g.fillStyle="#8A867C"; g.fillRect(x+1,y,4,len);
+  g.fillStyle="#6E6A62"; g.fillRect(x-5,y,10,4); g.fillStyle="rgba(30,50,60,0.35)"; g.fillRect(x-5,y+len-3,10,3);
+}
+function brRailH(g,T,x0,x1,y){ g.fillStyle=T.post; for(let x=Math.ceil((x0-2)/8)*8+2;x<x1;x+=8) g.fillRect(x,y-7,1.8,7);
+  g.fillStyle="rgba(20,25,30,0.45)"; g.fillRect(x0,y-6,x1-x0,1.2); g.fillStyle=T.rail; g.fillRect(x0,y-8,x1-x0,2.4); g.fillRect(x0,y-4,x1-x0,1.2); }
+function brRailV(g,T,x,y0,y1){ g.fillStyle="rgba(20,25,30,0.35)"; g.fillRect(x-1,y0,3.5,y1-y0);
+  g.fillStyle=T.post; for(let y=Math.ceil((y0-2)/8)*8+2;y<y1;y+=8) g.fillRect(x-1.5,y-4,3,5);
+  g.fillStyle=T.rail; g.fillRect(x-1.3,y0-5,2.6,y1-y0); }
+function brAbut(g,T,k){
+  // Drawn in a frame where the land lies to the east of x=64.
+  const h=T.h, a=32-h, b=32+h;
+  g.save(); g.translate(32,32); g.rotate([ -1,0,1,2][k]*Math.PI/2); g.translate(-32,-32);
+  g.fillStyle="#A39C8C"; g.fillRect(60,a-4,10,2*h+8); g.fillStyle="#C9C2B2"; g.fillRect(60,a-4,8,2*h+6);
+  g.fillStyle="rgba(60,55,45,0.35)"; for(let y=a;y<b+2;y+=8) g.fillRect(60,y,8,1);
+  for(const [y,s] of [[a,-1],[b,1]]){ g.fillStyle="#B3AC9C"; g.beginPath(); g.moveTo(68,y+s*4); g.lineTo(88,y-s*3); g.lineTo(68,y-s*6); g.closePath(); g.fill();
+    g.fillStyle="#E6E1D6"; g.fillRect(61,y-3.5,7,7); g.fillStyle="#6F6A60"; g.fillRect(61,y+3.5,7,2); }
+  g.restore();
+}
+function brSprites(kind,m,land){
+  const key=kind+m+"_"+land; if(BR_CACHE[key]) return BR_CACHE[key];
+  const T=BR_STYLES[kind], h=T.h, R=brRects(m,h), E=brEdges(m,h), hz=(m&10)&&!(m&5), vt=(m&5)&&!(m&10);
+  const under=brCanvas(g=>{
+    // soft shadow on the water
+    for(let q=3;q>=0;q--){ g.fillStyle="rgba(10,30,50,0.11)"; for(const [x,y,w,hh] of R){ const ex=q*2.5, x0=x===0?0:x+8-ex, x1=x+w===64?64:x+w+8+ex, y0=y===0?0:y+13-ex, y1=y+hh===64?64:y+hh+13+ex; g.fillRect(x0,y0,x1-x0,y1-y0); } }
+    if(hz){ if(m&8) brPier(g,0,32+h,22); if(!(m&2)) brPier(g,32+h-6,32+h,22); if(!(m&8)) brPier(g,32-h+6,32+h,22); }
+    else if(vt){ const py=m&1?4:32-h+8; for(const s of [-1,1]){ const x=32+s*(h+3); g.fillStyle="#8F8A80"; g.fillRect(Math.min(x,32+s*h)-1,py,6,6); brPier(g,x+(s>0?1:-1),py,12); } }
+    else { brPier(g,32-h+6,32+h,20); brPier(g,32+h-6,32+h,20); }
+  });
+  const deck=brCanvas(g=>{
+    // side fascia
+    for(const [x0,y0,x1,y1,d] of E){
+      if(d===2){ g.fillStyle=T.face; g.fillRect(x0,y0,x1-x0,8); g.fillStyle=T.dark; g.fillRect(x0,y0+6,x1-x0,2.5); g.fillStyle="rgba(255,255,255,0.35)"; g.fillRect(x0,y0,x1-x0,1.2);
+        g.fillStyle="rgba(20,25,30,0.28)"; for(let x=Math.ceil(x0/16)*16;x<x1;x+=16) g.fillRect(x,y0+1,1.3,5);
+        if(kind!=="road"){ g.strokeStyle="rgba(20,25,30,0.3)"; g.lineWidth=1; g.beginPath(); for(let x=Math.ceil(x0/16)*16;x+16<=x1;x+=16){ g.moveTo(x,y0+6); g.lineTo(x+8,y0+1.5); g.lineTo(x+16,y0+6);} g.stroke(); } }
+      if(d===1){ g.fillStyle=T.face; g.fillRect(x0,y0,4.5,y1-y0+(y1<64?8:0)); g.fillStyle=T.dark; g.fillRect(x0+3.5,y0,1.5,y1-y0+(y1<64?8:0)); }
+    }
+    g.fillStyle=T.top; for(const r of R) g.fillRect(r[0],r[1],r[2],r[3]);
+    g.fillStyle=T.surf; for(const r of brRects(m,T.s)) g.fillRect(r[0],r[1],r[2],r[3]);
+    g.fillStyle="rgba(30,35,40,0.22)";
+    if(hz) for(const x of [0,32]) g.fillRect(x,32-T.s,1,2*T.s); if(vt) for(const y of [0,32]) g.fillRect(32-T.s,y,2*T.s,1);
+    if(hz||vt){ g.save(); g.translate(32,32); if(vt) g.rotate(Math.PI/2);
+      if(kind==="road"){ g.fillStyle="#F0CF6A"; for(let k=-28;k<32;k+=16) g.fillRect(k,-1,8,2); }
+      if(kind==="hw"){ g.fillStyle="rgba(255,255,255,0.9)"; for(const o of [-13,12]) for(let k=-28;k<32;k+=16) g.fillRect(k,o,9,1.6);
+        g.fillStyle="rgba(255,255,255,0.6)"; g.fillRect(-32,-23,64,1); g.fillRect(-32,22,64,1);
+        g.fillStyle="#6E7278"; g.fillRect(-32,-2.5,64,5.5); g.fillStyle="#EDEBE4"; g.fillRect(-32,-2.5,64,3.2); g.fillStyle="#E0A030"; for(let k=-26;k<32;k+=32) g.fillRect(k,-2,4,2); }
+      g.restore(); }
+    for(let k=0;k<4;k++) if(brOn(land,k)) brAbut(g,T,k);
+    for(const [x0,y0,x1,y1,d] of E){ if(d===0) brRailH(g,T,x0,x1,y0+2); if(d===3) brRailV(g,T,x0+1.5,y0,y1); if(d===1) brRailV(g,T,x0-1.5,y0,y1); }
+  });
+  const front=brCanvas(g=>{ for(const [x0,y0,x1,y1,d] of E) if(d===2) brRailH(g,T,x0,x1,y0); });
+  return BR_CACHE[key]={under,deck,front};
+}
+let BRIDGES=[], brVer=-1, brWorld=null; const brRows={};
+function bridgeInfo(i){ const c=S.tiles[i], x=i%GRID, y=(i/GRID)|0; let m=roadMask(x,y), land=0;
+  for(let k=0;k<4;k++) if(brOn(m,k)&&!S.tiles[idx(x+DIRS[k][0],y+DIRS[k][1])].br) land|=1<<k;
+  if(!m){ const run=(dx,dy)=>{ let n=0,a=x+dx,b=y+dy; while(inBounds(a,b)&&isNav(idx(a,b))&&n<20){n++;a+=dx;b+=dy;} return n; }; m=run(1,0)+run(-1,0)<=run(0,1)+run(0,-1)?10:5; }
+  return {i,x,y,kind:c.hw?"hw":"road",m,land}; }
+function syncBridges(){ if(brVer===groundVer&&brWorld===WORLD) return; brVer=groundVer; brWorld=WORLD; BRIDGES=[]; for(const k in brRows) delete brRows[k];
+  for(const i of PLACES.roads) if(S.tiles[i].br){ const b=bridgeInfo(i); b.s=brSprites(b.kind,b.m,b.land); BRIDGES.push(b); (brRows[b.y]||(brRows[b.y]=[])).push(b); } }
+function brBlit(b,l){ ctx.drawImage(b.s[l],b.x*TS-BR_PAD,b.y*TS-BR_PAD,BR_SZ,BR_SZ); }
+function drawBridges(l,x0,x1,y0,y1){ syncBridges(); for(const b of BRIDGES) if(b.x>=x0-1&&b.x<=x1+1&&b.y>=y0-1&&b.y<=y1+1) brBlit(b,l); }
+function drawBridgeFront(y,x0,x1){ const r=brRows[y]; if(r) for(const b of r) if(b.x>=x0-1&&b.x<=x1+1) brBlit(b,"front"); }
+function mapLabel(text,x,y){ const k=1/cam.z; ctx.save(); ctx.font="700 15px 'Source Sans 3',sans-serif";
+  ctx.setTransform(dpr,0,0,dpr,0,0); const w=ctx.measureText(text).width+14, sx=clamp(x*cam.z+cam.x,4,Math.max(4,viewW-w-4)), sy=clamp(y*cam.z+cam.y-32,4,viewH-30);
+  ctx.fillStyle="#1B2A41"; ctx.fillRect(sx,sy,w,24); ctx.fillStyle="#fff"; ctx.fillText(text,sx+7,sy+17); ctx.restore(); }
+function bridgeImg(){ return keyImg("bridge",g=>{ g.drawImage(IMG.water,0,0,48,48); const s=brSprites("road",10,0); g.scale(0.75,0.75); g.translate(0,-8); for(const l of ["under","deck","front"]) g.drawImage(s[l],-BR_PAD,-BR_PAD,BR_SZ,BR_SZ); }); }
 
 
 // ---------------------------------------------------------------- v3.3 art and service vehicles
@@ -4020,11 +4113,11 @@ function svcArrive(v){
   if(!svcGo(v,to)||!v.path.length) v.wait=1;
 }
 function svcStep(v){ if(v.type==="plow"&&svc().snow>0){ plowed.add(v.t); const x=v.t%GRID,y=(v.t/GRID)|0; for(const [a,b] of DIRS) if(isRoad(x+a,y+b)) plowed.add(idx(x+a,y+b)); } }
-function drawSnow(x0,x1,y0,y1){
+function drawSnow(x0,x1,y0,y1,br){
   const s=svc().snow; if(s<=0) return;
-  ctx.fillStyle="rgba(240,246,252,0.28)"; ctx.fillRect(x0*TS,y0*TS,(x1-x0+1)*TS,(y1-y0+1)*TS);
+  ctx.fillStyle="rgba(240,246,252,0.28)"; if(!br) ctx.fillRect(x0*TS,y0*TS,(x1-x0+1)*TS,(y1-y0+1)*TS);
   ctx.fillStyle="rgba(255,255,255,"+(0.35+0.45*s).toFixed(2)+")";
-  for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++){ const i=y*GRID+x; if(S.tiles[i].k===K.ROAD&&!plowed.has(i)){ const X=x*TS,Y=y*TS; ctx.fillRect(X+16,Y+16,32,32);
+  for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++){ const i=y*GRID+x; if(S.tiles[i].k===K.ROAD&&!!S.tiles[i].br===!!br&&!plowed.has(i)){ const X=x*TS,Y=y*TS; ctx.fillRect(X+16,Y+16,32,32);
     if(isRoad(x-1,y)) ctx.fillRect(X,Y+16,16,32); if(isRoad(x+1,y)) ctx.fillRect(X+48,Y+16,16,32); if(isRoad(x,y-1)) ctx.fillRect(X+16,Y,32,16); if(isRoad(x,y+1)) ctx.fillRect(X+16,Y+48,32,16); } }
 }
 function drawIncidents(){
@@ -4390,7 +4483,9 @@ function worldHint(id){
 }
 function worldRows(c,a){
   const w=S.stats.world; let t="";
-  if(c.hw) t+=row("Lanes","4")+row("Upkeep",fmtFull(HW_UPKEEP)+"/mo")+row("Ramps in town",w.ramps,w.ramps?"":"neg");
+  if(c.br&&!c.hw) t+=row("Bridge upkeep","+"+fmtFull(BR_UPKEEP)+"/mo");
+  if(c.k===K.WATER) t+=row("Bridge cost",fmtFull(roadCost("road",c)));
+  if(c.hw) t+=row("Lanes","4")+row("Upkeep",fmtFull(HW_UPKEEP+(c.br?BR_HW_UPKEEP:0))+"/mo")+row("Ramps in town",w.ramps,w.ramps?"":"neg");
   if(c.ramp) t+=row("Upkeep",fmtFull(RAMP_UPKEEP)+"/mo");
   if(c.civic==="port") t+=row("Shipments",w.ships+"/mo")+row("Industry served",w.served)+row("Port fees",fmtFull(S.stats.rev.portFee)+"/mo")+row("Jobs","80");
   if(c.civic&&CIVIC[c.civic].pier){ const f=WORLD.ferries.filter(f=>f.a===a||f.b===a); t+=row("Ferry routes",f.length?f.map(r=>r.id).join(", "):"None yet"); if(c.civic==="marina") t+=row("Happiness","+4")+row("Tourism","+5"); }
@@ -4443,7 +4538,7 @@ function bindWorld(name,range){
 }
 function worldKey(it,veh){
   const bt=(t,z)=>keyImg("boat"+t,g=>{ g.fillStyle="#5E8FA8"; g.fillRect(0,0,48,48); paintBoat(g,24,28,t,1,z); });
-  return "<h3>Highways and water</h3><div class='kgrid'>"+it(hwImg("hw"),"Highway","Four fast lanes. Enter only by ramp.")+it(hwImg("ramp"),"Highway ramp","Joins a highway to a normal road.")+it(veh("truck","#A8452F"),"Freight truck","Runs between industry, the port, and the map edge.")+it(bt("sail",1.6),"Pleasure boat","Sails the river, lakes, and coast.")+it(bt("ferry",1.1),"Ferry","Carries riders between docks.")+it(bt("cargo",0.65),"Cargo ship","Trades goods through the port.")+"</div>";
+  return "<h3>Highways and water</h3><div class='kgrid'>"+it(hwImg("hw"),"Highway","Four fast lanes. Enter only by ramp.")+it(hwImg("ramp"),"Highway ramp","Joins a highway to a normal road.")+it(bridgeImg(),"Bridge","Roads over water become bridges. Boats pass underneath.")+it(veh("truck","#A8452F"),"Freight truck","Runs between industry, the port, and the map edge.")+it(bt("sail",1.6),"Pleasure boat","Sails the river, lakes, and coast.")+it(bt("ferry",1.1),"Ferry","Carries riders between docks.")+it(bt("cargo",0.65),"Cargo ship","Trades goods through the port.")+"</div>";
 }
 
 
@@ -5324,7 +5419,7 @@ window.GT = {
   startFire:(x,y)=>{const f=startFire(x===undefined?undefined:idx(x,y)); return f?f.id:null;}, fires:()=>svc().fires.map(f=>Object.assign({},f)),
   medCall:(x,y)=>{const m=medCall(x===undefined?undefined:idx(x,y)); return m?m.id:null;}, medAnswered:()=>medAnswered,
   startSnow, startOutage, plowed:()=>plowed.size,
-  version: SAVE_VERSION, release:"3.3",
+  version: SAVE_VERSION, release:"3.3.1", bridges:()=>{ syncBridges(); return BRIDGES.map(b=>({x:b.x,y:b.y,kind:b.kind,m:b.m,land:b.land})); },
 };
 loadAssets().then(boot);
 </script><div id="gt-draft-preview" aria-label="Draft preview">Draft preview</div>
